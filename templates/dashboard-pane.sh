@@ -53,8 +53,15 @@ if [[ -z "${DASHBOARD_PANE_TMUX:-}" ]] && command -v tmux >/dev/null 2>&1 \
     if [[ -n "$CLIP" ]]; then
         COPY_OPTS+=(
           ';' bind-key -T root MouseDrag1Pane select-pane -t = '\;' copy-mode -M
-          ';' bind-key -T copy-mode    MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel "$CLIP"
-          ';' bind-key -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel "$CLIP"
+          # Releasing the drag copies but KEEPS the highlight, so the
+          # right-click menu below can still act on it. A plain click, Esc,
+          # q or any other key clears it and hands input back to the app.
+          ';' bind-key -T copy-mode    MouseDragEnd1Pane send-keys -X copy-pipe-no-clear "$CLIP"
+          ';' bind-key -T copy-mode-vi MouseDragEnd1Pane send-keys -X copy-pipe-no-clear "$CLIP"
+          ';' bind-key -T copy-mode    MouseDown1Pane select-pane -t = '\;' send-keys -X cancel
+          ';' bind-key -T copy-mode-vi MouseDown1Pane select-pane -t = '\;' send-keys -X cancel
+          ';' bind-key -T copy-mode    C-c send-keys -X copy-pipe-and-cancel "$CLIP"
+          ';' bind-key -T copy-mode    Any send-keys -X cancel
           ';' bind-key -T root DoubleClick1Pane select-pane -t = '\;' copy-mode -M '\;' send-keys -X select-word '\;' send-keys -X copy-pipe-and-cancel "$CLIP"
           ';' bind-key -T root TripleClick1Pane select-pane -t = '\;' copy-mode -M '\;' send-keys -X select-line '\;' send-keys -X copy-pipe-and-cancel "$CLIP"
         )
@@ -70,8 +77,15 @@ if [[ -z "${DASHBOARD_PANE_TMUX:-}" ]] && command -v tmux >/dev/null 2>&1 \
     fi
     if [[ -n "$PASTE" ]]; then
         PASTE_CMD="$PASTE | tmux load-buffer -b desktop - && tmux paste-buffer -p -d -b desktop -t '#{pane_id}'"
+        # Right-click opens a small Copy / Paste menu at the pointer (Copy
+        # only appears while text is highlighted). Middle-click still pastes
+        # straight away. The first menu item must not start with '-', or
+        # display-menu reads it as a flag.
+        COPY_ITEM=(Copy c "send-keys -X copy-pipe-and-cancel '$CLIP'")
+        [[ -z "$CLIP" ]] && COPY_ITEM=()
         COPY_OPTS+=(
-          ';' bind-key -T root MouseDown3Pane select-pane -t = '\;' run-shell "$PASTE_CMD"
+          ';' bind-key -T root MouseDown3Pane select-pane -t = '\;' display-menu -O -x M -y M -T " Drag to highlight, then right-click to copy " Paste p "run-shell \"$PASTE_CMD\""
+          ';' bind-key -T copy-mode MouseDown3Pane display-menu -O -x M -y M -T " Edit " "${COPY_ITEM[@]}" Paste p "send-keys -X cancel ; run-shell \"$PASTE_CMD\"" "" Cancel Escape "send-keys -X cancel"
           ';' bind-key -T root MouseDown2Pane select-pane -t = '\;' run-shell "$PASTE_CMD"
         )
     fi
