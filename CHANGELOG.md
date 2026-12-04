@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.27 - 2026-12-04
+- Self-heal: clear foreign-audio downloads, recover Prowlarr proxy; security check: --accept covers your own account changes; no back-to-back VPN rotations (#40)
+
 ## 0.10.26 - 2026-12-03
 - Dashboard panes: right-click Copy/Paste menu (#39)
 
