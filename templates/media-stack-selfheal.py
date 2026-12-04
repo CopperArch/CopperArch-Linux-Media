@@ -1628,6 +1628,154 @@ def prowlarr_proxy_health():
         log("  [FAIL] Prowlarr indexer proxy (FlareSolverr) still not answering after a restart")
 
 
+# Jellyfin sometimes matches a file to the wrong film (a sequel to its behind-the-scenes special,
+# a remake to the original ...). Re-identify only when the evidence is clear, so films
+# known by a foreign/alternative title are left alone:
+#   1. Radarr tracks the file and its year matches the filename -> use Radarr's TMDB id;
+#   2. filename year is >1 year from Jellyfin's -> exact title+year match on TMDB;
+#   3. Jellyfin's title is a longer variant of the filename title (shares words) -> exact title
+#      match on TMDB within a year.
+# Then every film whose TMDB collection exists as a dbmc collection is put in it.
+_ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6"}
+
+
+def _clean_title(t):
+    w = re.sub(r"[^a-z0-9]+", " ", (t or "").lower().replace("·", " ")).split()
+    return " ".join(_ROMAN.get(x, x) for x in w)
+
+
+def _jf(method, path, body=None):
+    h = {"Authorization": f'MediaBrowser Token="{JELLYFIN["key"]}"', "Content-Type": "application/json"}
+    r = request(method, f"{JELLYFIN['url']}{path}", h, json.dumps(body).encode() if body is not None else None)
+    raw = r.read()
+    return json.loads(raw) if raw else None
+
+
+def _file_title_year(path):
+    for name in (os.path.basename(path or ""), os.path.basename(os.path.dirname(path or ""))):
+        m = re.match(r"(.+?)[ ._(\[]+((?:19|20)\d\d)\b", name)
+        if m:
+            return m.group(1).replace(".", " ").strip(), int(m.group(2))
+    return None, None
+
+
+# The film's .nfo still names the old (wrong) film and Jellyfin reads it on every refresh, which
+# put Back to the Future Part II straight back to the special. Keep a copy, then remove it; with the
+# Nfo saver on, Jellyfin writes a correct one after the re-match.
+NFO_BACKUP = os.path.expanduser("~/.dbmedia/state/nfo-backups")
+
+
+def _host_path(p):
+    for c, h in (("/data/media", "{{MEDIA_POOL}}"),):
+        if p.startswith(c + "/"):
+            return h + p[len(c):]
+    return p
+
+
+def _drop_stale_nfo(path):
+    hp = _host_path(path)
+    d, stem = os.path.dirname(hp), os.path.splitext(os.path.basename(hp))[0]
+    for cand in (os.path.join(d, stem + ".nfo"), os.path.join(d, "movie.nfo")):
+        if os.path.isfile(cand):
+            os.makedirs(NFO_BACKUP, exist_ok=True)
+            shutil.copy2(cand, os.path.join(NFO_BACKUP, time.strftime("%Y%m%d-") + os.path.basename(cand)))
+            os.remove(cand)
+
+
+def fix_wrong_matches(dry=False):
+    items = _jf("GET", "/Items?IncludeItemTypes=Movie&Recursive=true&Fields=ProviderIds,Path,ProductionYear")["Items"]
+    try:
+        radarr = {os.path.basename(m["path"].rstrip("/")): m for m in arr_get(RADARR, "/movie")}
+    except Exception:
+        radarr = {}
+    fixes = []
+    for it in items:
+        path, cur = it.get("Path", ""), str(it.get("ProviderIds", {}).get("Tmdb", ""))
+        ft, fy = _file_title_year(path)
+        jy = it.get("ProductionYear") or 0
+        m = radarr.get(os.path.basename(os.path.dirname(path)))
+        if m:
+            if str(m["tmdbId"]) != cur and fy and abs(m["year"] - fy) <= 1:
+                fixes.append((it, str(m["tmdbId"]), f"{m['title']} ({m['year']}) per Radarr"))
+            continue
+        if not ft:
+            continue
+        a, b = _clean_title(ft), _clean_title(it["Name"])
+        if a == b and abs(fy - jy) <= 1:
+            continue
+        variant = a != b and bool(set(a.split()) & set(b.split())) and abs(fy - jy) <= 1
+        if abs(fy - jy) <= 1 and not variant:
+            continue        # different title, same year: an alternative/foreign title, leave it
+        try:
+            res = _jf("POST", "/Items/RemoteSearch/Movie", {"SearchInfo": {"Name": ft, "Year": fy}, "ItemId": it["Id"]}) or []
+        except Exception:
+            continue
+        exact = [r for r in res if _clean_title(r["Name"]) == a and r.get("ProviderIds", {}).get("Tmdb")
+                 and (r.get("ProductionYear") == fy or (variant and abs((r.get("ProductionYear") or 0) - fy) <= 1))]
+        if len(exact) >= 1 and len({r["ProviderIds"]["Tmdb"] for r in exact}) == 1 and exact[0]["ProviderIds"]["Tmdb"] != cur:
+            r = exact[0]
+            fixes.append((it, r["ProviderIds"]["Tmdb"], f"{r['Name']} ({r.get('ProductionYear')}) — file says {ft} {fy}"))
+    for it, tmdb, why in fixes:
+        if dry:
+            log(f"  [DRY]  would re-match '{it['Name']}' ({it.get('ProductionYear')}) -> {why}")
+            continue
+        try:
+            res = _jf("POST", "/Items/RemoteSearch/Movie", {"SearchInfo": {"ProviderIds": {"Tmdb": tmdb}}, "ItemId": it["Id"]}) or []
+            if not res:
+                raise RuntimeError("TMDB has no such film")
+            _drop_stale_nfo(it.get("Path", ""))
+            _jf("POST", f"/Items/RemoteSearch/Apply/{it['Id']}?ReplaceAllImages=true", res[0])
+            log(f"  [FIX ] '{it['Name']}' was the wrong film -> {why}")
+        except Exception as e:
+            log(f"  [WARN] couldn't re-match '{it['Name']}': {e}")
+    if not fixes:
+        log("  [OK]   every film matches its file")
+    if dry:
+        return
+    # a .nfo naming a different film than Jellyfin holds would flip it back on the next refresh
+    stale = 0
+    for it in _jf("GET", "/Items?IncludeItemTypes=Movie&Recursive=true&Fields=ProviderIds,Path")["Items"]:
+        hp = _host_path(it.get("Path", "")); d, stem = os.path.dirname(hp), os.path.splitext(os.path.basename(hp))[0]
+        for c in (os.path.join(d, stem + ".nfo"), os.path.join(d, "movie.nfo")):
+            if not os.path.isfile(c):
+                continue
+            mm = re.search(r"<tmdbid>(\d+)", open(c, errors="replace").read())
+            cur = str(it.get("ProviderIds", {}).get("Tmdb") or "")
+            if mm and cur and mm.group(1) != cur:
+                _drop_stale_nfo(it["Path"])
+                request("POST", f"{JELLYFIN['url']}/Items/{it['Id']}/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=Default&replaceAllMetadata=true",
+                        {"Authorization": f'MediaBrowser Token="{JELLYFIN["key"]}"'}, b"")
+                stale += 1
+            break
+    log(f"  [FIX ] rewrote {stale} out-of-date .nfo file(s) (old copies in {NFO_BACKUP})" if stale else "  [OK]   .nfo files agree with the matches")
+    if fixes:
+        time.sleep(30)       # let Jellyfin finish the new metadata (TmdbCollection comes with it)
+    # collection membership
+    sets = _jf("GET", "/Items?IncludeItemTypes=BoxSet&Recursive=true&Fields=ProviderIds")["Items"]
+    by_tmdb = {str(b.get("ProviderIds", {}).get("Tmdb")): b for b in sets if b.get("ProviderIds", {}).get("Tmdb")}
+    films = _jf("GET", "/Items?IncludeItemTypes=Movie&Recursive=true&Fields=ProviderIds")["Items"]
+    want = {}
+    for f in films:
+        c = str(f.get("ProviderIds", {}).get("TmdbCollection") or "")
+        if c in by_tmdb:
+            want.setdefault(c, []).append(f)
+    added = 0
+    for c, fs in want.items():
+        b = by_tmdb[c]
+        have = {x["Id"] for x in _jf("GET", f"/Items?ParentId={b['Id']}&Recursive=false")["Items"]}
+        miss = [f for f in fs if f["Id"] not in have]
+        if miss:
+            try:
+                request("POST", f"{JELLYFIN['url']}/Collections/{b['Id']}/Items?Ids={','.join(f['Id'] for f in miss)}",
+                        {"Authorization": f'MediaBrowser Token="{JELLYFIN["key"]}"'}, b"")
+                added += len(miss)
+                log(f"  [FIX ] added {', '.join(f['Name'] for f in miss)} to '{b['Name']}'")
+            except Exception as e:
+                log(f"  [WARN] couldn't add to '{b['Name']}': {e}")
+    if not added:
+        log("  [OK]   every film is in its collection")
+
+
 # ── *arr ─────────────────────────────────────────────────────────────────────
 def arr_get(arr, path):
     return json.load(request("GET", f"{arr['url']}/api/v3{path}",
@@ -3114,6 +3262,11 @@ def main():
     fix_black_thumbnails()
     poster_badges()
 
+    log("Film matches and collections:")
+    try:
+        fix_wrong_matches()
+    except Exception as e:
+        log(f"  [WARN] film match check crashed: {e}")
     flush_alerts()
     print("  --- self-heal complete ---", flush=True)
 
@@ -3152,6 +3305,9 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"    [FAIL] black thumbnail check crashed: {e}", flush=True)
         flush_alerts()
+        sys.exit(0)
+    if "--film-matches" in sys.argv[1:]:
+        fix_wrong_matches(dry="--dry-run" in sys.argv[1:])
         sys.exit(0)
     if "--qbit-peers" in sys.argv[1:]:
         o = qbit_login()
