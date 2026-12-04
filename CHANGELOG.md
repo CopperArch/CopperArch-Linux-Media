@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.28 - 2026-12-04
+- Self-heal: re-match films Jellyfin identified as the wrong film, remove stale .nfo files, keep films in their collections (#41)
+
 ## 0.10.27 - 2026-12-04
 - Self-heal: clear foreign-audio downloads, recover Prowlarr proxy; security check: --accept covers your own account changes; no back-to-back VPN rotations (#40)
 
