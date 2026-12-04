@@ -1635,7 +1635,7 @@ def prowlarr_proxy_health():
 #   2. filename year is >1 year from Jellyfin's -> exact title+year match on TMDB;
 #   3. Jellyfin's title is a longer variant of the filename title (shares words) -> exact title
 #      match on TMDB within a year.
-# Then every film whose TMDB collection exists as a dbmc collection is put in it.
+# Then every film whose TMDB collection exists as a Jellyfin collection is put in it.
 _ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6"}
 
 
