@@ -209,6 +209,7 @@ elif [ "$NEW" = "$OLD" ]; then
   log "reconnected but got the same exit ${NEW} (provider reassigned it)"
 else
   log "rotated ${OLD:-unknown} -> ${NEW}"
+  date +%s > "${HOME}/.local/state/gluetun-last-rotate"   # daily-routine skips its own rotation if this is recent
 fi
 
 # A tunnel cycle can leave qBittorrent bound to the dead tunnel (DHT 0, every

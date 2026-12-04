@@ -269,6 +269,12 @@ fi
 # namespace, so every container sharing it (network_mode: service:gluetun) must
 # be restarted too, or they lose all connectivity.
 banner "VPN IP Rotation"
+# Skip ours if the hourly job rotated in the last 20 min (a manual re-run right after it used
+# to switch the VPN twice in a few minutes).
+LAST_ROT=$(cat "$HOME/.local/state/gluetun-last-rotate" 2>/dev/null || echo 0)
+if (( $(date +%s) - LAST_ROT < 1200 )); then
+    log "  [OK]   VPN rotated $(( ($(date +%s) - LAST_ROT) / 60 )) min ago by the hourly job — not rotating again"
+else
 OLD_VPN_IP=$(docker exec gluetun wget -qO- https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
 log "  Rotating VPN exit IP (was ${OLD_VPN_IP:-unknown})"
 
@@ -312,6 +318,7 @@ $GLUETUN_TAIL
 " >> "$LOG" 2>&1 || true
     fi
 fi
+fi   # end of the recent-rotation skip
 
 # ─── 3. Gluetun VPN + qBittorrent status ─────────────────────────────────────
 banner "VPN / qBittorrent Status"

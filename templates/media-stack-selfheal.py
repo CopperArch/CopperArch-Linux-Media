@@ -1459,7 +1459,7 @@ def clean_orphaned_downloads(opener):
         log(f"  [FAIL] can't list {DOWNLOADS_DIR}: {e}")
         return
 
-    removed, removed_partfiles, kept_unimported = 0, 0, 0
+    removed, removed_partfiles, kept_unimported, removed_foreign = 0, 0, 0, 0
     for entry in entries:
         if entry == "incomplete" or entry in active_names:
             continue
@@ -1512,7 +1512,10 @@ def clean_orphaned_downloads(opener):
         except FileNotFoundError:
             continue
         if not all_imported:
-            kept_unimported += 1
+            if clear_foreign_audio_download(opener, entry, full, files):
+                removed_foreign += 1
+            else:
+                kept_unimported += 1
             continue
 
         try:
@@ -1532,9 +1535,97 @@ def clean_orphaned_downloads(opener):
             f"left behind by a now-fully-complete torrent")
     if not removed and not removed_partfiles:
         log("  [OK]   no orphaned downloads to clean")
+    if removed_foreign:
+        log(f"  [FIX ] cleared {removed_foreign} download(s) the *arr refused for foreign audio "
+            f"(release blocklisted, torrent and file removed — the library copy is untouched)")
     if kept_unimported:
         log(f"  [WARN] left {kept_unimported} untracked item(s) alone — no "
             f"library hardlink found (never imported), needs a manual look")
+
+
+# A release with foreign audio that Radarr/Sonarr refused (English-only) used to sit in downloads as "untracked, needs a manual look".
+# Ask the *arr why each never-imported download was refused; if every file was refused only
+# because of foreign audio, blocklist that release, remove its torrent and the file. Anything
+# refused for another reason is still left for a person to look at.
+ARR_DOWNLOADS = "/data/media/downloads"    # DOWNLOADS_DIR as Radarr/Sonarr see it (/mnt/storage -> /data/media)
+
+
+def clear_foreign_audio_download(opener, entry, full, files):
+    for arr, name in ((RADARR, "Radarr"), (SONARR, "Sonarr")):
+        try:
+            q = urllib.parse.urlencode({"folder": f"{ARR_DOWNLOADS}/{entry}", "filterExistingFiles": "false"})
+            items = arr_get(arr, f"/manualimport?{q}")
+        except Exception:
+            continue
+        if not items:
+            continue
+        reasons = [r.get("reason", "") for it in items for r in (it.get("rejections") or [])]
+        if not reasons or not all("Foreign Audio" in r for r in reasons):
+            return False      # refused for something else (or not at all): a person should look
+        if any(os.stat(f).st_nlink > 1 for f in files):
+            return False
+        # blocklist the grab so the same release isn't fetched again
+        try:
+            hist = arr_get(arr, "/history?pageSize=200&sortKey=date&sortDirection=descending&eventType=1")
+            stem = re.sub(r"\.[a-z0-9]{2,4}$", "", entry, flags=re.I)
+            for h in hist.get("records", []):
+                if h.get("sourceTitle", "").replace(" ", ".") .startswith(stem[:40].replace(" ", ".")):
+                    request("POST", f"{arr['url']}/api/v3/history/failed/{h['id']}", {"X-Api-Key": arr["key"]}, b"")
+                    break
+        except Exception as e:
+            log(f"  [WARN] {name}: couldn't blocklist '{entry}': {e}")
+        # its torrent (if still seeding a file nothing will use)
+        if opener:
+            try:
+                for t in qbit_get(opener, "/api/v2/torrents/info"):
+                    if t.get("content_path", "").rstrip("/").endswith(entry) or t.get("name") == entry:
+                        qbit_post(opener, "/api/v2/torrents/delete", {"hashes": t["hash"], "deleteFiles": "false"})
+            except Exception:
+                pass
+        try:
+            shutil.rmtree(full) if os.path.isdir(full) and not os.path.islink(full) else os.remove(full)
+        except Exception as e:
+            log(f"  [WARN] couldn't remove '{entry}': {e}")
+            return False
+        log(f"  [FIX ] {name} refused '{entry[:70]}' for foreign audio — blocklisted and removed")
+        return True
+    return False
+
+
+# After the VPN restarts, FlareSolverr (in gluetun's network) times out for a minute
+# and Prowlarr marks its proxy failed: "All indexer proxies are unavailable due to failures".
+# It stays flagged until Prowlarr's next health check. Re-test the proxy; if it answers, ask
+# Prowlarr to re-check now; if not, restart FlareSolverr (it alone, never gluetun) and try again.
+def prowlarr_proxy_health():
+    h = {"X-Api-Key": PROWLARR["key"], "Content-Type": "application/json"}
+    base = f"{PROWLARR['url']}/api/v1"
+    try:
+        health = json.load(request("GET", f"{base}/health", h))
+    except Exception as e:
+        log(f"  [WARN] Prowlarr health unreadable: {e}")
+        return
+    if not any("indexer proxies" in (x.get("message") or "").lower() for x in health):
+        log("  [OK]   Prowlarr indexer proxies healthy")
+        return
+
+    def test_all():
+        okk = True
+        for px in json.load(request("GET", f"{base}/indexerproxy", h)):
+            try:
+                request("POST", f"{base}/indexerproxy/test", h, json.dumps(px).encode(), timeout=90)
+            except Exception:
+                okk = False
+        return okk
+    passed = test_all()
+    if not passed:
+        docker("restart", "flaresolverr")
+        time.sleep(25)
+        passed = test_all()
+    if passed:
+        request("POST", f"{base}/command", h, json.dumps({"name": "CheckHealth"}).encode())
+        log("  [FIX ] Prowlarr indexer proxy was flagged down; it answers again" + (" after restarting FlareSolverr" if not passed else "") + " — health re-checked")
+    else:
+        log("  [FAIL] Prowlarr indexer proxy (FlareSolverr) still not answering after a restart")
 
 
 # ── *arr ─────────────────────────────────────────────────────────────────────
@@ -2971,6 +3062,10 @@ def main():
     # After the policy pass: a correctly-configured indexer is still useless if
     # Cloudflare is eating its queries, and that failure mode is silent.
     verify_indexers()
+    try:
+        prowlarr_proxy_health()
+    except Exception as e:
+        log(f"  [WARN] Prowlarr proxy check crashed: {e}")
 
     log("Indexer release-quality policy:")
     reconcile_indexers(RADARR, "Radarr")
