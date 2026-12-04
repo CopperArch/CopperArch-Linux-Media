@@ -209,8 +209,22 @@ def login_audit():
         ok(f"failed SSH logins in the last day: {nfail}")
     if sudo_fail:
         warn(f"{sudo_fail} failed sudo password attempt(s) in the last day")
+    # --accept also acknowledges account changes you made yourself (e.g. your own password
+    # change), so they stop showing as a failure for the rest of the 24-hour window.
+    ackf = CONF / "intrusion-accepted-account-events.json"
+    try:
+        acked = set(json.loads(ackf.read_text()))
+    except Exception:
+        acked = set()
+    if ACCEPT and acct:
+        CONF.mkdir(parents=True, exist_ok=True)
+        ackf.write_text(json.dumps(sorted(acked | set(acct))[-200:]))
+        ackf.chmod(0o600)
+        acked |= set(acct)
+    acct = [a for a in acct if a not in acked]
     if acct:
-        fail("user account changes in the last day: " + "; ".join(acct[:5]))
+        fail("user account changes in the last day: " + "; ".join(acct[:5]) +
+             " — if you made it: intrusion-check.py --accept")
 
 
 # ── 4. App logins (Jellyfin, Nextcloud) ──────────────────────────────────────
