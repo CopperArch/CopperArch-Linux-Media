@@ -1460,6 +1460,7 @@ def clean_orphaned_downloads(opener):
         return
 
     removed, removed_partfiles, kept_unimported, removed_foreign = 0, 0, 0, 0
+    kept_names = []
     for entry in entries:
         if entry == "incomplete" or entry in active_names:
             continue
@@ -1489,6 +1490,7 @@ def clean_orphaned_downloads(opener):
                     log(f"  [WARN] failed to remove stale partfile '{entry}': {e}")
             else:
                 kept_unimported += 1
+                kept_names.append(entry)
             continue
         full = os.path.join(DOWNLOADS_DIR, entry)
         try:
@@ -1516,6 +1518,7 @@ def clean_orphaned_downloads(opener):
                 removed_foreign += 1
             else:
                 kept_unimported += 1
+                kept_names.append(entry)
             continue
 
         try:
@@ -1540,7 +1543,8 @@ def clean_orphaned_downloads(opener):
             f"(release blocklisted, torrent and file removed — the library copy is untouched)")
     if kept_unimported:
         log(f"  [WARN] left {kept_unimported} untracked item(s) alone — no "
-            f"library hardlink found (never imported), needs a manual look")
+            f"library hardlink found (never imported), needs a manual look: "
+            + "; ".join(kept_names[:5]) + (" …" if len(kept_names) > 5 else ""))
 
 
 # A release with foreign audio that Radarr/Sonarr refused (English-only) used to sit in downloads as "untracked, needs a manual look".

@@ -29,12 +29,23 @@ MIN_MBPS=40
 MAX_TRIES=3
 
 mkdir -p "$(dirname "$LOG")"
+# Keep the log bounded (it used to grow without limit).
+[ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -gt 6000 ] && { tail -n 4000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
 log() { printf '%s %s\n' "$(date -Is)" "$*" >> "$LOG"; }
 
 # Recreate/start any missing container FIRST. Otherwise a missing gluetun makes
 # this script bail at the "gluetun not running" check below, and nothing heals
 # the stack until the nightly routine.
 python3 "${HOME}/.local/bin/media-stack-selfheal.py" --containers >> "$LOG" 2>&1 || true
+
+# 2026-12-09: don't switch the tunnel in the middle of the 3am routine (the
+# 03:17 run used to change the VPN while its qBittorrent/arr steps ran). The
+# marker holds the routine's PID; a stale one (crashed run) is ignored.
+RUNNING="${HOME}/.local/state/daily-routine.running"
+if [ -s "$RUNNING" ] && kill -0 "$(cat "$RUNNING")" 2>/dev/null; then
+  log "daily routine running - not rotating this hour"
+  exit 0
+fi
 
 [ -r "$KEY_FILE" ] || { log "ERROR: no key at $KEY_FILE"; exit 1; }
 KEY="$(cat "$KEY_FILE")"

@@ -5,8 +5,10 @@
 #   ./daily-routine.sh          # run everything (updates included)
 #   ./daily-routine.sh --quick  # health/connectivity checks only, skip updates
 #
-# Steps that delegate to ~/.dbmedia/scripts/*.sh are OPTIONAL: they run if the
-# helper exists (copy them over from the old CachyOS box) and skip cleanly if not.
+# Each step that calls a helper skips cleanly if the helper is missing.
+# 2026-12-09 audit: removed the daily-check.sh / plex-health-check.sh steps
+# (never ported, skipped every night), the decommissioned-Ollama drift checks
+# and the duplicate VPN rotation (gluetun-rotate.sh does it hourly, safely).
 set -uo pipefail
 
 # cron runs with a minimal environment — make PATH explicit, and keep apt
@@ -28,26 +30,19 @@ log()    { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG"; }
 warn()   { echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: $*" | tee -a "$LOG"; }
 banner() { log ""; log "========== $* =========="; }
 
-# Run a helper script if present; skip gracefully if it isn't.
-run_script() {
-    local script="$1"
-    if [[ -f "$script" ]]; then
-        bash "$script" 2>&1 | tee -a "$LOG"
-    else
-        log "  [SKIP] $(basename "$script") not found (port it from the old box)"
-    fi
-}
-
 QUICK=false
 [[ "${1:-}" == "--quick" ]] && QUICK=true
 
+# Running marker: gluetun-rotate.sh (hourly, :17) skips its VPN switch while
+# this is up, so the tunnel never changes under the steps below.
+RUNNING="$ROOT/.local/state/daily-routine.running"
+mkdir -p "$(dirname "$RUNNING")"
+echo $$ > "$RUNNING"
+trap 'rm -f "$RUNNING"' EXIT
+
 banner "Daily Routine started (quick=$QUICK) on $(uname -n)"
 
-# ─── 1. System health check ──────────────────────────────────────────────────
-banner "System Health Check"
-run_script "$ROOT/.dbmedia/scripts/daily-check.sh"
-
-# ─── 1b. Host health: failed units, SMART, docker restart-loops ─────────────
+# ─── 1. Host health: failed units, SMART, docker restart-loops ─────────────
 # Added 2026-07-11 after an audit found smartmontools.service dead (fixed
 # below), plus this is the right place to catch the NEXT chrome-style crash
 # loop early, before it fills the disk like the last one did.
@@ -215,34 +210,8 @@ else
     log "  [OK]   No reboot required"
 fi
 
-# ─── 1d. Config-drift check (Ollama-from-Docker + its ufw hole) ─────────────
-# These were one-off fixes made 2026-07-11; an OS update, package reinstall,
-# or accidental `ufw reset` could silently revert either one.
-banner "Config Drift Check (Ollama / UFW)"
-# 2026-08-09: Ollama was decommissioned (service stopped + disabled), so these
-# three checks had started FAILing every night for a service that is off on
-# purpose. Skip them while it is disabled — if it is ever re-enabled the drift
-# checks come back automatically.
-if ! systemctl is-enabled ollama >/dev/null 2>&1; then
-    log "  [SKIP] Ollama is disabled/decommissioned — drift checks not applicable"
-else
-    if sudo -n ufw status 2>/dev/null | grep -q "11434/tcp.*172.16.0.0/12"; then
-        log "  [OK]   ufw rule for Ollama (172.16.0.0/12 -> 11434/tcp) present"
-    else
-        warn "  [FAIL] ufw rule for Ollama (172.16.0.0/12 -> 11434/tcp) MISSING — Docker containers can't reach Ollama"
-    fi
-    OLLAMA_OVERRIDE="/etc/systemd/system/ollama.service.d/override.conf"
-    if [[ -f "$OLLAMA_OVERRIDE" ]] && grep -q 'OLLAMA_HOST=0.0.0.0:11434' "$OLLAMA_OVERRIDE"; then
-        log "  [OK]   Ollama systemd override present (binds 0.0.0.0:11434)"
-    else
-        warn "  [FAIL] Ollama systemd override MISSING/changed — $OLLAMA_OVERRIDE"
-    fi
-    if ss -tln 2>/dev/null | grep -q '\*:11434'; then
-        log "  [OK]   Ollama listening on *:11434 (reachable from Docker containers)"
-    else
-        warn "  [FAIL] Ollama is NOT listening on *:11434 — check 'systemctl status ollama'"
-    fi
-fi
+# ─── 1d. Config-drift check (gluetun LAN access) ────────────────────────────
+banner "Config Drift Check (gluetun)"
 # Added 2026-07-21: gluetun's outbound firewall must allow the LAN, or every
 # container sharing its netns (jellyseerr, sonarr, radarr, prowlarr, chrome,
 # flaresolverr) is silently cut off from Jellyfin/Plex on {{LAN_IP}} — this
@@ -262,63 +231,6 @@ if [[ "$JELLY_CODE" == "200" ]]; then
 else
     warn "  [FAIL] {{JELLYFIN_PUBLIC_URL}} returned HTTP $JELLY_CODE — check cloudflared tunnel"
 fi
-
-# ─── 2b. VPN daily IP rotation ───────────────────────────────────────────────
-# Roll the Surfshark exit IP once a day (avoids lingering IP bans + rotates our
-# public footprint). Restarting the gluetun *container* recreates its network
-# namespace, so every container sharing it (network_mode: service:gluetun) must
-# be restarted too, or they lose all connectivity.
-banner "VPN IP Rotation"
-# Skip ours if the hourly job rotated in the last 20 min (a manual re-run right after it used
-# to switch the VPN twice in a few minutes).
-LAST_ROT=$(cat "$HOME/.local/state/gluetun-last-rotate" 2>/dev/null || echo 0)
-if (( $(date +%s) - LAST_ROT < 1200 )); then
-    log "  [OK]   VPN rotated $(( ($(date +%s) - LAST_ROT) / 60 )) min ago by the hourly job — not rotating again"
-else
-OLD_VPN_IP=$(docker exec gluetun wget -qO- https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
-log "  Rotating VPN exit IP (was ${OLD_VPN_IP:-unknown})"
-
-# 2026-09-03: a single restart used to leave the tunnel dead for hours when
-# it landed on a VPN exit node that rejects auth — the old code restarted
-# once, warned, and moved on. Retry a few full restarts (each redraws a
-# server) before giving up; this is the "auto heal" pass, gluetun-rotate.sh's
-# hourly cron is the fallback if even this exhausts its attempts.
-NEW_VPN_IP=""
-for attempt in 1 2 3; do
-    docker restart gluetun >/dev/null 2>&1
-    for _ in $(seq 1 30); do
-        sleep 5
-        [[ "$(docker inspect -f '{{.State.Health.Status}}' gluetun 2>/dev/null)" == "healthy" ]] && break
-    done
-    NEW_VPN_IP=$(docker exec gluetun wget -qO- --timeout=10 https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
-    [[ -n "$NEW_VPN_IP" ]] && break
-    log "  [WARN] attempt $attempt: tunnel did not come up, retrying..."
-done
-docker restart prowlarr radarr sonarr qbittorrent flaresolverr jellyseerr chrome >/dev/null 2>&1
-sleep 10
-
-if [[ -n "$NEW_VPN_IP" ]]; then
-    if [[ "$attempt" -gt 1 ]]; then
-        log "  [OK]   VPN rotated: ${OLD_VPN_IP:-?} -> $NEW_VPN_IP (needed $attempt attempts)"
-    else
-        log "  [OK]   VPN rotated: ${OLD_VPN_IP:-?} -> $NEW_VPN_IP"
-    fi
-else
-    warn "  [FAIL] VPN did not come up after 3 restart attempts — check 'docker logs gluetun'"
-    if [[ -x "$ROOT/.local/bin/send-alert.py" ]]; then
-        GLUETUN_TAIL=$(docker logs --tail 15 gluetun 2>&1)
-        "$ROOT/.local/bin/send-alert.py" \
-            "[homelab] daily-routine: gluetun VPN would not reconnect" \
-            "daily-routine.sh's VPN IP rotation restarted gluetun 3 times and never got a public IP through the tunnel. Prowlarr/qBittorrent/Sonarr/Radarr are down until this recovers on its own (gluetun-rotate.sh retries hourly) or someone intervenes.
-
-Last known good exit: ${OLD_VPN_IP:-unknown}
-
-Last gluetun log lines:
-$GLUETUN_TAIL
-" >> "$LOG" 2>&1 || true
-    fi
-fi
-fi   # end of the recent-rotation skip
 
 # ─── 3. Gluetun VPN + qBittorrent status ─────────────────────────────────────
 banner "VPN / qBittorrent Status"
@@ -340,8 +252,7 @@ curl -s -c "$QB_COOKIE" -X POST http://localhost:8080/api/v2/auth/login \
 QB_INFO=$(curl -s -b "$QB_COOKIE" http://localhost:8080/api/v2/transfer/info 2>/dev/null)
 rm -f "$QB_COOKIE"
 if [[ -n "$QB_INFO" ]]; then
-    QB_CONN=$(echo "$QB_INFO" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('connection_status','unknown'))" 2>/dev/null)
-    QB_DHT=$(echo "$QB_INFO"  | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('dht_nodes',0))" 2>/dev/null)
+    read -r QB_CONN QB_DHT < <(python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('connection_status','unknown'), d.get('dht_nodes',0))" <<<"$QB_INFO" 2>/dev/null)
     if [[ "$QB_CONN" == "connected" ]]; then
         log "  [OK]   qBittorrent connected (DHT nodes: $QB_DHT)"
     elif [[ "$QB_CONN" == "firewalled" ]]; then
@@ -353,7 +264,7 @@ if [[ -n "$QB_INFO" ]]; then
         if [[ "${QB_DHT:-0}" -gt 0 ]]; then
             log "  [OK]   qBittorrent online, outbound-only (DHT nodes: $QB_DHT) — no inbound port, normal when the VPN has no port forwarding"
         else
-            log "  [WARN] qBittorrent firewalled AND 0 DHT nodes — no peers reachable in either direction"
+            warn "  [WARN] qBittorrent firewalled AND 0 DHT nodes — no peers reachable in either direction"
         fi
     else
         warn "  [FAIL] qBittorrent status: ${QB_CONN:-unknown}"
@@ -455,10 +366,6 @@ print('OK' if ok else 'FAIL', f'initialized={init} radarr={radarr} sonarr={sonar
 check_seerr "Overseerr" "overseerr"
 check_seerr "jellyseerr" "jellyseerr"
 
-# ─── 5. Plex health ──────────────────────────────────────────────────────────
-banner "Plex Health Check"
-run_script "$ROOT/.dbmedia/scripts/plex-health-check.sh"
-
 # ─── 6. Immich duplicate scan (DELETES losing assets, to Immich's trash) ─────
 banner "Immich Duplicate Scan"
 IMMICH_HELPER="$ROOT/.dbmedia/scripts/immich-duplicate-cleanup.sh"
@@ -493,7 +400,6 @@ else
     log "  [SKIP] $(basename "$JF_HELPER") not found"
 fi
 
-# ─── 9. Cleanup (inlined: Docker prune, journal vacuum, log rotation) ────────
 # ─── 8b. Desktop status dashboard ───────────────────────────────────────────
 # Idempotent: re-writes the systemd units only if they drifted, then makes sure
 # the collector, the local server and the dashboard window are all running.
@@ -542,16 +448,17 @@ else
     log "  [SKIP] ai-panes-check.py not found"
 fi
 
+# ─── 9. Cleanup (Docker images/build cache, journal, log rotation) ──────────
 banner "Cleanup"
-if docker system prune -f >/dev/null 2>&1; then
-    log "  [OK]   docker system prune complete"
+# 2026-12-09: was `docker system prune -f`, which also DELETES every stopped
+# container — including the ones step 1 stops on purpose when a USB disk drops
+# and restarts the next night (it found them gone). Prune only build cache and
+# dangling images; never containers, volumes, or `-a`.
+if docker builder prune -f >/dev/null 2>&1; then
+    log "  [OK]   docker build cache pruned"
 else
-    warn "  docker prune had errors"
+    warn "  docker builder prune had errors"
 fi
-# Explicit dangling/untagged-image prune (images only). Never `docker volume
-# prune` or `system prune -a` here — this box has lost data to over-eager
-# pruning before; -a would also remove images for stopped-but-wanted compose
-# services, not just truly-dangling ones.
 RECLAIM_BEFORE=$(docker system df --format '{{.Type}}\t{{.Reclaimable}}' 2>/dev/null | awk -F'\t' '$1=="Images"{print $2}')
 if docker image prune -f >/dev/null 2>&1; then
     RECLAIM_AFTER=$(docker system df --format '{{.Type}}\t{{.Reclaimable}}' 2>/dev/null | awk -F'\t' '$1=="Images"{print $2}')
@@ -645,7 +552,7 @@ if [[ -x "$DLC" ]]; then
 else
     log "  [SKIP] $DLC not installed (see scratchpad install steps)"
 fi
-if sudo journalctl --vacuum-time=14d >/dev/null 2>&1; then
+if sudo -n journalctl --vacuum-time=14d >/dev/null 2>&1; then
     log "  [OK]   journal vacuumed to 14 days"
 else
     warn "  journal vacuum failed (sudo/systemd?)"
@@ -657,6 +564,14 @@ DELETED=$(find "$ROOT/.dbmedia/maintenance-logs" -name '*.log' -mtime +5 -print 
 log "  [OK]   removed $DELETED maintenance log(s) older than 5 days"
 BAK_DELETED=$(find "$ROOT/.local/bin" -maxdepth 1 -name '*.bak-*' -mtime +5 -print -delete 2>/dev/null | wc -l)
 log "  [OK]   removed $BAK_DELETED script backup(s) (.bak-*) older than 5 days"
+# The cron jobs' own logs (~/.dbmedia/logs) are appended forever; keep the
+# newest 5000 lines of each (2026-12-09).
+TRIMMED=0
+for f in "$ROOT"/.dbmedia/logs/*.log; do
+    [[ -f "$f" && $(wc -l < "$f") -gt 5000 ]] || continue
+    tail -n 5000 "$f" > "$f.tmp" && mv "$f.tmp" "$f" && TRIMMED=$((TRIMMED + 1))
+done
+log "  [OK]   trimmed $TRIMMED cron log(s) to their last 5000 lines"
 
 # ─── 9b. System-Recovery backup to Nextcloud (WebDAV) ────────────────────────
 # Added 2026-07-13 as a scripts-only backup ("Scripts-Backup"); widened
@@ -687,8 +602,11 @@ if ! $QUICK; then
 
     banner "Snap Updates"
     if command -v snap &>/dev/null; then
-        sudo snap refresh 2>&1 | tee -a "$LOG"
-        log "  [OK]   snap refresh completed"
+        if sudo -n snap refresh 2>&1 | tee -a "$LOG"; [[ ${PIPESTATUS[0]} -eq 0 ]]; then
+            log "  [OK]   snap refresh completed"
+        else
+            warn "  snap refresh failed"
+        fi
     else
         log "  [SKIP] snap not installed"
     fi
