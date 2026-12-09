@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.31 - 2026-12-09
+- Self-heal: remove imported files with no English audio, block Russian dub groups
+
 ## 0.10.30 - 2026-12-09
 - Daily routine: quieter logs, no clash with VPN rotation, safer cleanup
 - Guided setup in the browser, and an update popup with Update / Skip / Later
