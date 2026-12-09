@@ -148,7 +148,16 @@ pkg_upgrade() {
     case "$(distro_family)" in
         apt)
             _sudo apt-get update
-            _sudo apt-get -y upgrade; local rc=$?
+            # --with-new-pkgs also installs updates that need a new package
+            # (kernel, mesa) instead of keeping them back forever; never removes
+            # anything. Falls back to a plain upgrade if the sudoers rule for it
+            # (templates/etc/daily-routine.sudoers) is not installed yet.
+            local rc
+            if [[ $EUID -eq 0 ]] || sudo -n -l 2>/dev/null | grep -q 'NOPASSWD:.*apt-get -y --with-new-pkgs upgrade'; then
+                _sudo apt-get -y --with-new-pkgs upgrade; rc=$?
+            else
+                _sudo apt-get -y upgrade; rc=$?
+            fi
             _sudo apt-get -y autoremove
             return $rc ;;
         dnf)
