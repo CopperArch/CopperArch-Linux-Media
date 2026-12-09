@@ -3186,6 +3186,44 @@ def heal_missing_radarr(missing):
             log(f"  [WARN] Radarr: re-search trigger failed: {e}")
 
 
+CAM_SEARCH_STAMP = os.path.expanduser("~/.local/state/cam-search.last")
+
+
+def cam_upgrade_search(force=False):
+    """Actively search for a better copy of every CAM/TS-class movie whose
+    Radarr profile allows upgrades; Radarr then replaces the file. RSS alone
+    only catches releases that happen to appear in the feed. Nightly (force)
+    and every 3 hours from the hourly run; the time gate keeps indexers from
+    backing off."""
+    stamp = CAM_SEARCH_STAMP
+    try:
+        if not force and time.time() - os.path.getmtime(stamp) < 3 * 3600 - 300:
+            return
+    except OSError:
+        pass
+    log("CAM upgrade search:")
+    try:
+        profiles = {p["id"]: p for p in arr_get(RADARR, "/qualityprofile")}
+        cams = [m for m in arr_get(RADARR, "/movie") if m.get("monitored") and
+                (((m.get("movieFile") or {}).get("quality") or {}).get("quality") or {}).get("name") in CAM_QUALITIES]
+        ids = [m["id"] for m in cams if profiles.get(m.get("qualityProfileId"), {}).get("upgradeAllowed")]
+        stuck = [m["title"] for m in cams if m["id"] not in ids]
+        if stuck:
+            log(f"  [WARN] {len(stuck)} CAM movie(s) can't upgrade (their Radarr profile has "
+                f"'Upgrades Allowed' off): {', '.join(stuck[:5])}")
+        if ids:
+            request("POST", f"{RADARR['url']}/api/v3/command",
+                    {"X-Api-Key": RADARR["key"], "Content-Type": "application/json"},
+                    json.dumps({"name": "MoviesSearch", "movieIds": ids}).encode())
+            log(f"  [FIX ] Radarr: searching for better copies of {len(ids)} CAM movie(s)")
+        elif not stuck:
+            log("  [OK]   Radarr: no CAM movies to upgrade")
+        os.makedirs(os.path.dirname(stamp), exist_ok=True)
+        open(stamp, "w").close()
+    except Exception as e:
+        log(f"  [WARN] Radarr CAM upgrade search failed: {e}")
+
+
 # ── foreign-dub purge ─────────────────────────────────────────────────────────
 def _has_english(langs):
     return any(l.strip().lower() in ("eng", "en", "english") for l in langs)
@@ -3403,6 +3441,7 @@ def main():
     fix_missing_artwork()
     fix_black_thumbnails()
     poster_badges()
+    cam_upgrade_search(force=True)
 
     log("Film matches and collections:")
     try:
@@ -3426,6 +3465,10 @@ if __name__ == "__main__":
             print(f"    [FAIL] container check crashed: {e}", flush=True)
         flush_alerts()
         sys.exit(0)
+    if "--cam-search" in sys.argv[1:]:
+        cam_upgrade_search(force=True)
+        flush_alerts()
+        sys.exit(0)
     if "--foreign-dubs" in sys.argv[1:]:
         foreign_dub_purge(dry="--dry-run" in sys.argv[1:])
         flush_alerts()
@@ -3442,6 +3485,7 @@ if __name__ == "__main__":
             poster_badges()
         except Exception as e:
             print(f"    [FAIL] poster badge check crashed: {e}", flush=True)
+        cam_upgrade_search()      # gated: at most every 3 hours
         flush_alerts()
         sys.exit(0)
     # --black-thumbs: just the black poster/thumbnail check (manual runs).
