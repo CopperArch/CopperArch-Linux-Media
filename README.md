@@ -311,7 +311,11 @@ the stack as `.env.bak-<date>`.
    DUBBED/ENG, never DUAL/MULTI — of foreign films are allowed), with an
    English-dub fallback: a foreign-original title still missing 6 hours after
    it was added or aired gets its best English-dub release, even with few
-   seeders, so it is not stuck forever). Everything else (Immich, Portainer, Tugtainer, WatchState,
+   seeders, so it is not stuck forever; and a release whose title gave no
+   language hint but whose imported file has no English audio is caught
+   hourly — for an English-original film or series it is blocklisted,
+   deleted and searched again, after ffprobe confirms no track is titled
+   English). Everything else (Immich, Portainer, Tugtainer, WatchState,
    Caddy, gluetun, Prowlarr's own dependency `flaresolverr`) is updated
    nightly by `docker-update-gate.py auto`: a database dump before any
    Nextcloud DB update, gluetun recreated together with every container

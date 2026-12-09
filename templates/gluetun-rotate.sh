@@ -227,6 +227,10 @@ fi
 # torrent stuck in metaDL); the self-heal peer check rebinds it if so.
 sleep 30
 python3 "${HOME}/.local/bin/media-stack-selfheal.py" --qbit-peers >> "$LOG" 2>&1 || true
+# Foreign-dub check: an English film whose imported file turned out to have
+# no English audio (release title gave no language hint) is blocklisted,
+# deleted and searched again.
+python3 "${HOME}/.local/bin/media-stack-selfheal.py" --foreign-dubs >> "$LOG" 2>&1 || true
 
 # Poster badges: "CAM" on cam grabs (removed once Radarr upgrades) + IMDb
 # rating star on every movie/series poster (2026-11-16).
