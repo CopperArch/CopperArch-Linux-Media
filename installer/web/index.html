@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Server Setup</title>
+<style>
+:root{
+  --bg:#f4f5f7; --panel:#fff; --ink:#1d2330; --muted:#5d6678; --line:#e2e5eb;
+  --accent:#b8682e; --accent-ink:#fff; --accent-soft:#f7ece3;
+  --ok:#1f7a4d; --ok-soft:#e5f4ec; --bad:#b3261e; --bad-soft:#fbe9e7; --warn:#8a5a00; --warn-soft:#fdf3dc;
+  --side:#1f2430; --side-ink:#c9cfdb; --side-active:#fff;
+  --radius:10px; --shadow:0 1px 2px rgba(16,24,40,.06),0 4px 16px rgba(16,24,40,.06);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#14171d; --panel:#1c2028; --ink:#e7eaf0; --muted:#9aa3b5; --line:#2c323d;
+  --accent-soft:#3a2a1e; --ok-soft:#173326; --bad-soft:#3a1d1b; --warn-soft:#3a2f14;
+  --side:#0f1217; --shadow:none;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Ubuntu,sans-serif;color:var(--ink);background:var(--bg)}
+.app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
+aside{background:var(--side);color:var(--side-ink);padding:28px 18px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;margin:0 8px 26px}
+.logo{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,#d98a4b,#8f4a1c);display:grid;place-items:center;color:#fff;font-weight:700}
+.brand b{color:#fff;font-size:15px;display:block}.brand small{font-size:12px;opacity:.7}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+ol.steps li:hover{background:rgba(255,255,255,.05)}
+ol.steps li.active{background:rgba(255,255,255,.09);color:var(--side-active)}
+ol.steps li.off{opacity:.38;cursor:default}
+.num{width:24px;height:24px;border-radius:50%;border:1.5px solid currentColor;display:grid;place-items:center;font-size:12px;flex:none;opacity:.8}
+li.bad .num{background:var(--bad);border-color:var(--bad);color:#fff;opacity:1}
+li.done .num{background:var(--accent);border-color:var(--accent);color:#fff;opacity:1}
+li.active .num{border-color:#fff;opacity:1}
+.side-foot{margin:26px 10px 0;font-size:12px;opacity:.65}
+main{padding:40px 48px 120px;max-width:920px;width:100%}
+.kicker{color:var(--accent);font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase}
+h1{font-size:28px;line-height:1.2;margin:6px 0 10px}
+.lead{color:var(--muted);font-size:16px;margin:0 0 26px;max-width:680px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px 24px;margin:0 0 18px;box-shadow:var(--shadow)}
+.card h2{font-size:16px;margin:0 0 6px}
+.card p.help{color:var(--muted);margin:0 0 14px;font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px 20px}
+.grid .full{grid-column:1/-1}
+label.f{display:block;font-weight:600;font-size:13.5px;margin:0 0 6px}
+label.f small{font-weight:400;color:var(--muted)}
+input[type=text],input[type=password],input[type=time],input[type=email],select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.hint{font-size:12.5px;color:var(--muted);margin-top:5px}
+.hint.err{color:var(--bad)}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 16px}
+a.open{display:inline-flex;gap:7px;align-items:center;padding:7px 12px;border-radius:999px;background:var(--accent-soft);color:var(--accent);text-decoration:none;font-size:13.5px;font-weight:600;border:1px solid transparent}
+a.open:hover{border-color:var(--accent)}
+a.open::after{content:"↗";font-size:12px}
+.howto{margin:0 0 16px;padding:0 0 0 20px;color:var(--ink);font-size:14px}
+.howto li{margin:3px 0}
+.toggle{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line)}
+.toggle:first-of-type{border-top:0;padding-top:4px}
+.toggle .t{flex:1}.toggle b{display:block;font-size:14.5px}.toggle span{color:var(--muted);font-size:13.5px}
+.sw{position:relative;width:42px;height:24px;flex:none;margin-top:2px}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:var(--line);border-radius:999px;cursor:pointer;transition:.15s}
+.sw i::before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.sw input:checked+i{background:var(--accent)}.sw input:checked+i::before{transform:translateX(18px)}
+.choice{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.choice label{border:1.5px solid var(--line);border-radius:10px;padding:14px;cursor:pointer;display:block}
+.choice label:hover{border-color:var(--muted)}
+.choice input{display:none}
+.choice input:checked+div{color:var(--ink)}
+.choice label.sel{border-color:var(--accent);background:var(--accent-soft)}
+.choice b{display:block;font-size:14.5px;margin-bottom:3px}.choice span{font-size:13px;color:var(--muted)}
+.btns{display:flex;gap:10px;align-items:center;margin-top:26px}
+button{font:inherit;font-weight:600;border-radius:8px;padding:10px 18px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.primary:hover{filter:brightness(1.07)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.small{padding:7px 12px;font-size:13.5px}
+.spacer{flex:1}
+.msg{border-radius:8px;padding:11px 14px;font-size:14px;margin:12px 0 0}
+.msg.ok{background:var(--ok-soft);color:var(--ok)}.msg.bad{background:var(--bad-soft);color:var(--bad)}.msg.warn{background:var(--warn-soft);color:var(--warn)}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.fact{background:var(--bg);border-radius:8px;padding:12px}
+.fact small{color:var(--muted);font-size:12px;display:block}.fact b{font-size:14.5px;word-break:break-word}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+td button{padding:4px 10px;font-size:12.5px}
+.review dt{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:12px}
+.review dd{margin:2px 0 0;font-weight:500}
+.edit{float:right;font-size:13px;color:var(--accent);cursor:pointer;background:none;border:0;padding:0}
+pre.log{background:#0f1217;color:#d7dce5;border-radius:8px;padding:14px;height:340px;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:0;white-space:pre-wrap}
+.prog{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.prog div{display:flex;gap:10px;align-items:center;font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--line);flex:none}
+.dot.run{background:var(--accent);animation:p 1s infinite}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+@keyframes p{50%{opacity:.35}}
+.svc{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.svc .card{margin:0;padding:16px 18px}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--warn-soft);color:var(--warn);margin-left:8px;vertical-align:middle}
+.hidden{display:none!important}
+@media (max-width:860px){.app{grid-template-columns:1fr}aside{position:static;height:auto}main{padding:24px 18px 80px}.grid,.facts,.choice,.svc{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="logo">M</div><div><b>Media Server Setup</b><small id="osline">Guided installer</small></div></div>
+    <ol class="steps" id="nav"></ol>
+    <div class="side-foot" id="savedline">Your answers are saved as you go.</div>
+  </aside>
+  <main id="main"><p class="lead">Loading…</p></main>
+</div>
+<script>
+"use strict";
+const TOKEN = location.hash.slice(1);
+let S = null;            // server state
+let P = {};              // working copy of the profile (non-secret fields)
+let SEC = {};            // secrets typed this session (sent once, then cleared)
+let cur = 0;
+let pollNext = 0, pollTimer = null;
+
+const api = async (path, body) => {
+  const r = await fetch(path, {method: body ? "POST" : "GET",
+    headers: {"X-Setup-Token": TOKEN, "Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401 || r.status === 403) throw new Error("This page needs the full address printed in the terminal (it ends with a #key).");
+  return r.json();
+};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = id => document.getElementById(id);
+
+// ── form helpers ───────────────────────────────────────────────────────────
+function field(key, label, opts = {}) {
+  const secret = opts.secret, isSet = secret && S.profile._secrets_set[key];
+  const val = secret ? (SEC[key] || "") : (P[key] ?? "");
+  const ph = secret && isSet ? "Saved — leave blank to keep it" : (opts.placeholder || "");
+  return `<div class="${opts.full ? "full" : ""}">
+    <label class="f" for="f_${key}">${esc(label)}${opts.optional ? " <small>(optional)</small>" : ""}</label>
+    <input id="f_${key}" data-k="${key}" ${secret ? 'data-secret="1" type="password" autocomplete="new-password"' : `type="${opts.type || "text"}"`}
+      value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false">
+    ${opts.hint ? `<div class="hint">${opts.hint}</div>` : ""}</div>`;
+}
+function toggle(key, title, text) {
+  return `<label class="toggle"><span class="sw"><input type="checkbox" data-k="${key}" ${P[key] ? "checked" : ""}><i></i></span>
+    <span class="t"><b>${esc(title)}</b><span>${text}</span></span></label>`;
+}
+function links(list) {
+  if (!list || !list.length) return "";
+  return `<div class="links">${list.map(l => `<a class="open" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`).join("")}</div>`;
+}
+function howto(items) { return `<ol class="howto">${items.map(i => `<li>${i}</li>`).join("")}</ol>`; }
+function collect() {
+  document.querySelectorAll("[data-k]").forEach(el => {
+    const k = el.dataset.k;
+    if (el.type === "checkbox") P[k] = el.checked;
+    else if (el.dataset.secret) { if (el.value.trim()) SEC[k] = el.value.trim(); }
+    else P[k] = el.value.trim();
+  });
+}
+async function save(stepTo) {
+  collect();
+  const fields = {...P, ...SEC};
+  delete fields._secrets_set;
+  const r = await api("/api/profile", {fields, step: stepTo ?? cur});
+  S.profile = r.profile; S.errors = r.errors; SEC = {};
+  P = {...r.profile};
+  $("savedline").textContent = "Saved " + new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return r;
+}
+
+// ── steps ──────────────────────────────────────────────────────────────────
+const STEPS = [
+  {id: "welcome", title: "Welcome", render: () => {
+    const d = S.detected;
+    const warn = [];
+    if (String(d.family).startsWith("unsupported")) warn.push(`This Linux (${esc(d.os)}) isn't one the installer knows. Supported: Ubuntu/Debian, Fedora, Arch, openSUSE.`);
+    if (d.root_free_gb < 30) warn.push(`Only ${d.root_free_gb} GB free on the system disk — 30 GB or more is recommended for the apps themselves.`);
+    if (d.ram_gb && d.ram_gb < 4) warn.push(`${d.ram_gb} GB of memory is tight; 8 GB or more is recommended.`);
+    return `<div class="kicker">Getting started</div><h1>Set up your home media server</h1>
+    <p class="lead">This guide walks you through each part of the setup, one step at a time. Every step explains what it's for, opens the web pages where you get any account details you need, and checks what you type. Nothing is installed until the last step.</p>
+    ${S.dry_run ? `<div class="msg warn">Practice mode (--dry-run): you can go through everything; nothing on this machine will change.</div>` : ""}
+    <div class="card"><h2>This machine</h2><p class="help">Found automatically.</p>
+      <div class="facts">
+        <div class="fact"><small>System</small><b>${esc(d.os)}</b></div>
+        <div class="fact"><small>Memory</small><b>${d.ram_gb} GB</b></div>
+        <div class="fact"><small>Free on system disk</small><b>${d.root_free_gb} GB</b></div>
+        <div class="fact"><small>Network address</small><b>${esc(d.lan_ip || "not found")}</b></div>
+      </div>
+      ${warn.map(w => `<div class="msg warn">${w}</div>`).join("")}
+    </div>
+    <div class="card"><h2>What you'll end up with</h2>
+      ${howto(["<b>Watch</b> — Jellyfin and Plex stream your films and TV to TVs, phones and browsers.",
+        "<b>Photos and files</b> — Immich backs up your phone's photos; Nextcloud is your own cloud drive.",
+        "<b>Download</b> (optional) — Sonarr, Radarr and Prowlarr find what you ask for, and qBittorrent downloads it, always through a VPN.",
+        "<b>Look after itself</b> — a status dashboard, plus a nightly routine that checks disks, restarts anything that stopped, installs updates and emails you if something needs you."])}
+    </div>
+    <div class="card"><h2>Have these ready</h2><p class="help">You can stop at any point; your answers are saved and the setup picks up where you left off.</p>
+      ${howto(["Your password for this computer (used once, at the end, to install software).",
+        "A disk or folder for your media — ideally a large separate drive.",
+        "If you'll download: a VPN subscription (Surfshark, NordVPN, Mullvad, Proton and 20 more work).",
+        "Optional: a free DuckDNS account for watching away from home, a Plex account, and an email address for alerts."])}
+    </div>`;
+  }},
+  {id: "machine", title: "This computer", render: () => `
+    <div class="kicker">${kick()}</div><h1>This computer on your network</h1>
+    <p class="lead">Your TVs and phones find the server by its address on your home network. We filled these in from what this computer reports — usually you just press Continue.</p>
+    <div class="card"><div class="grid">
+      ${field("user", "Your username on this computer", {hint: "The apps and the nightly routine run as this user."})}
+      ${field("lan_ip", "This computer's address at home", {placeholder: "192.168.1.50", hint: "Tip: in your router's settings, reserve this address for this computer (often called <i>DHCP reservation</i> or <i>static lease</i>) so it never changes."})}
+      ${field("lan_cidr", "Your home network range", {placeholder: "192.168.1.0/24", hint: "Devices in this range may reach the admin pages; everything else is kept out."})}
+    </div></div>`},
+  {id: "storage", title: "Storage", render: () => {
+    const m = S.detected.mounts;
+    return `<div class="kicker">${kick()}</div><h1>Where your media lives</h1>
+    <p class="lead">Films, TV and downloads need lots of space, so they go on a big drive, not the system disk. Pick the drive (or folder) below. Inside it the setup creates <code>movies</code>, <code>tv</code> and <code>downloads</code>.</p>
+    <div class="card"><h2>Drives found on this computer</h2>
+      ${m.length ? `<table><tr><th>Mounted at</th><th>Size</th><th>Free</th><th></th></tr>
+        ${m.map(x => `<tr><td>${esc(x.path)}</td><td>${x.size_gb} GB</td><td>${x.free_gb} GB</td>
+        <td><button class="small" data-pool="${esc(x.path)}">Use for media</button> <button class="small" data-nc="${esc(x.path)}">Use for Nextcloud</button></td></tr>`).join("")}</table>`
+      : `<div class="msg warn">No data drives are mounted under /mnt, /media or /srv. Plug in and mount your drive first (most desktops do this when you open it in the file manager), then reload this page — or type a folder below.</div>`}
+    </div>
+    <div class="card"><div class="grid">
+      ${field("media_pool", "Media folder", {placeholder: "/mnt/storage", hint: "Several drives? Combine them into one folder with <i>mergerfs</i> and enter that folder here."})}
+      ${field("nextcloud_data", "Nextcloud files folder", {placeholder: "/mnt/nextcloud-data", hint: "Where your cloud-drive files are stored. Can be on the same drive."})}
+    </div></div>`;
+  }},
+  {id: "apps", title: "Choose apps", render: () => `
+    <div class="kicker">${kick()}</div><h1>Choose what to install</h1>
+    <p class="lead">Switch on what you want. You can run the setup again later to add more.</p>
+    <div class="card">
+      ${toggle("use_media_stack", "Media and photos", "Jellyfin, Plex, Immich (photo backup), Nextcloud, Overseerr (requests) and Caddy (secure web addresses).")}
+      ${toggle("use_vpn_stack", "Automatic downloads through a VPN", "qBittorrent, Sonarr (TV), Radarr (films), Prowlarr (search sites) and Jellyseerr — all locked inside a VPN so downloads never use your home connection directly. Needs a VPN subscription.")}
+      ${toggle("use_dashboard", "Status dashboard and self-healing", "A live dashboard with one-click fixes, plus the nightly routine: health checks, restarts, updates, cleanup and backups.")}
+      ${toggle("use_alerts", "Email alerts", "Get an email when something breaks and couldn't fix itself.")}
+      ${toggle("use_local_glm", "Local AI assistant", `Runs an AI model on this computer for the dashboard's help panel. Downloads 5–19 GB (sized to your ${S.detected.ram_gb} GB of memory). Off by default.`)}
+    </div>`},
+  {id: "vpn", title: "VPN", when: () => P.use_vpn_stack, render: () => {
+    const prov = (P.vpn_provider || "").toLowerCase(), custom = prov === "custom", wg = P.vpn_type === "wireguard";
+    const names = Object.entries(S.providers).sort((a, b) => a[1].localeCompare(b[1]));
+    return `<div class="kicker">${kick()}</div><h1>Connect your VPN</h1>
+    <p class="lead">All downloading goes through your VPN. If the VPN drops, downloads stop rather than going out on your home connection. Choose your provider, then copy the details from your VPN account into the boxes below.</p>
+    <div class="card"><div class="grid">
+      <div><label class="f" for="f_vpn_provider">VPN provider</label>
+        <select id="f_vpn_provider" data-k="vpn_provider" data-rerender="1">
+        ${names.map(([k, v]) => `<option value="${esc(k)}" ${k === prov ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+        <div class="hint">Not listed, or your own server? Choose <b>Custom VPN</b>.</div></div>
+      <div><label class="f" for="f_vpn_type">Connection type</label>
+        <select id="f_vpn_type" data-k="vpn_type" data-rerender="1">
+          <option value="openvpn" ${!wg ? "selected" : ""}>OpenVPN — username and password</option>
+          <option value="wireguard" ${wg ? "selected" : ""}>WireGuard — faster, uses a key</option></select>
+        <div class="hint">If unsure, use OpenVPN: it only needs a username and password.</div></div>
+    </div></div>
+    <div class="card"><h2>Get your VPN details</h2>
+      <p class="help">${custom ? "Your provider or server gives you these in its setup instructions." :
+        "These are <b>not</b> your normal login. VPN providers make separate “manual setup” or “service” credentials for devices like this one."}</p>
+      ${links(S.provider_links[prov])}
+      ${howto(wg ? ["Open your provider's page above and create a WireGuard configuration (sometimes called a key pair or device).",
+                    "Copy the <b>PrivateKey</b> and the <b>Address</b> from it into the boxes below."]
+                 : custom ? ["Download your server's <b>.ovpn</b> file onto this computer.", "Enter its location and, if it needs one, the username and password."]
+                 : ["Open your provider's page above and sign in.", "Find the <b>manual setup</b> / <b>OpenVPN</b> section and copy the service username and password it shows.", "Paste them below."])}
+      <div class="grid">
+      ${custom ? field("vpn_name", "Name to show on the dashboard", {placeholder: "Home VPN"}) : ""}
+      ${wg ? field("vpn_wg_private_key", "WireGuard private key", {secret: true, hint: "44 characters ending in “=”."}) + field("vpn_wg_addresses", "WireGuard address", {placeholder: "10.64.222.21/32"})
+           + field("vpn_wg_preshared_key", "Pre-shared key", {secret: true, optional: true})
+           + (custom ? field("vpn_wg_public_key", "Server public key") + field("vpn_wg_endpoint_ip", "Server IP address") + field("vpn_wg_endpoint_port", "Server port", {placeholder: "51820"}) : "")
+           : (custom ? field("vpn_openvpn_config", "Location of your .ovpn file", {full: true, placeholder: "/home/you/Downloads/my-server.ovpn"}) : "")
+             + field("vpn_user", "VPN username", {optional: custom}) + field("vpn_password", "VPN password", {secret: true})}
+      ${custom ? "" : field("vpn_server_countries", "Countries to connect through", {placeholder: "Netherlands, Germany", hint: "Comma separated. Nearby countries are fastest."})}
+      </div>
+      ${custom ? "" : toggle("vpn_rotate_hourly", "Change VPN server every hour", "Switches to a fresh server each hour and skips slow or broken ones automatically.")}
+    </div>`;
+  }},
+  {id: "remote", title: "Away from home", when: () => P.use_media_stack, render: () => {
+    const mode = P.use_duckdns ? "duckdns" : (P.domain ? "domain" : "home");
+    const dd = (P.duckdns_domains || "").split(",").map(s => s.trim());
+    return `<div class="kicker">${kick()}</div><h1>Watching away from home</h1>
+    <p class="lead">At home, everything works straight away. To watch on your phone when you're out, your server needs a web address. DuckDNS gives you one free.</p>
+    <div class="card"><div class="choice" id="remoteChoice">
+      ${[["home", "Home only", "Simplest. Works on your home Wi-Fi. You can add outside access later."],
+         ["duckdns", "Free DuckDNS address", "e.g. yourname.duckdns.org — free, takes about 2 minutes."],
+         ["domain", "My own domain", "You already own a domain such as example.com."]]
+        .map(([v, b, t]) => `<label class="${mode === v ? "sel" : ""}"><input type="radio" name="rm" value="${v}" ${mode === v ? "checked" : ""}><div><b>${b}</b><span>${t}</span></div></label>`).join("")}
+    </div></div>
+    ${mode === "duckdns" ? `<div class="card"><h2>Set up DuckDNS</h2>
+      ${links([{label: "Open DuckDNS", url: "https://www.duckdns.org/"}])}
+      ${howto(["Open DuckDNS and sign in (Google, GitHub, Reddit or X account).",
+        "Under <b>domains</b>, add three names, for example <i>yourname</i>, <i>yournameplex</i> and <i>yournamerequests</i>.",
+        "Copy the <b>token</b> shown at the top of the page and paste it below.",
+        "On your router, forward ports <b>80</b> and <b>443</b> to this computer (" + esc(P.lan_ip || "its address") + ") so the addresses reach it."])}
+      <div class="grid">
+        ${["Jellyfin (watching)", "Plex", "Requests"].map((l, i) => `<div><label class="f" for="dd${i}">${l} name</label><input type="text" id="dd${i}" class="ddn" value="${esc(dd[i] || "")}" placeholder="${["yourname", "yournameplex", "yournamerequests"][i]}" spellcheck="false"><div class="hint">.duckdns.org</div></div>`).join("")}
+        ${field("duckdns_token", "DuckDNS token", {secret: true, hint: "Looks like a1b2c3d4-…, 36 characters."})}
+      </div>
+      <div class="btns" style="margin-top:14px"><button class="small" id="testDd">Test now</button></div><div id="ddMsg"></div>
+    </div>` : ""}
+    ${mode === "domain" ? `<div class="card"><h2>Your domain</h2><p class="help">Point these names at your home's public IP address in your domain's DNS settings (an <b>A record</b> for each), and forward ports 80 and 443 on your router to this computer. Caddy then gets free HTTPS certificates automatically.</p>
+      <div class="grid">${field("domain", "Your domain", {placeholder: "example.com", full: true})}
+      ${field("jellyfin_public_url", "Jellyfin address", {placeholder: "https://jellyfin.example.com"})}
+      ${field("nextcloud_domain", "Nextcloud address", {placeholder: "nextcloud.example.com"})}
+      ${field("immich_domain", "Immich address", {placeholder: "immich.example.com"})}</div></div>` : ""}`;
+  }, after: () => {
+    document.querySelectorAll("#remoteChoice input").forEach(r => r.onchange = () => {
+      collect(); collectDuck();
+      P.use_duckdns = r.value === "duckdns";
+      if (r.value !== "domain") { P.domain = ""; P.jellyfin_public_url = ""; P.nextcloud_domain = ""; P.immich_domain = ""; }
+      else if (!P.domain) P.domain = " ";
+      show(cur);
+    });
+    const t = $("testDd");
+    if (t) t.onclick = async () => {
+      collect(); collectDuck(); t.disabled = true; t.textContent = "Testing…";
+      const r = await api("/api/test/duckdns", {domains: P.duckdns_domains, token: SEC.duckdns_token || ""});
+      $("ddMsg").innerHTML = `<div class="msg ${r.ok ? "ok" : "bad"}">${esc(r.message)}</div>`;
+      t.disabled = false; t.textContent = "Test again";
+    };
+  }},
+  {id: "alerts", title: "Email alerts", when: () => P.use_alerts, render: () => `
+    <div class="kicker">${kick()}</div><h1>Email alerts</h1>
+    <p class="lead">When something breaks and can't fix itself, the server sends you an email. It sends from your own email account, using an <b>app password</b> — a separate password just for this, which you can withdraw at any time.</p>
+    <div class="card"><h2>Using Gmail</h2>
+      ${links([{label: "1. Turn on 2-Step Verification", url: "https://myaccount.google.com/signinoptions/two-step-verification"},
+               {label: "2. Create an app password", url: "https://myaccount.google.com/apppasswords"},
+               {label: "Google's help on app passwords", url: "https://support.google.com/accounts/answer/185833"}])}
+      ${howto(["Google only offers app passwords once 2-Step Verification is on — do that first.",
+        "On the app passwords page, type a name such as <i>Media server</i> and press Create.",
+        "Copy the 16-letter password Google shows (spaces don't matter) into the box below."])}
+      <p class="help">Using Outlook, iCloud or another provider? Enter its SMTP server instead; they have app passwords too.</p>
+      <div class="grid">
+        ${field("smtp_host", "Mail server (SMTP)", {placeholder: "smtp.gmail.com"})}
+        ${field("smtp_port", "Port", {placeholder: "587"})}
+        ${field("smtp_user", "Your email address", {type: "email"})}
+        ${field("smtp_pass", "App password", {secret: true})}
+        ${field("mail_to", "Send alerts to", {type: "email", hint: "Can be the same address."})}
+      </div>
+      <div class="btns" style="margin-top:14px"><button class="small" id="testMail">Send a test email</button></div><div id="mailMsg"></div>
+    </div>`, after: () => {
+      if (!P.smtp_host) $("f_smtp_host").value = "smtp.gmail.com";
+      $("testMail").onclick = async () => {
+        collect(); const b = $("testMail"); b.disabled = true; b.textContent = "Sending…";
+        const r = await api("/api/test/smtp", {host: P.smtp_host, port: P.smtp_port, user: P.smtp_user, password: SEC.smtp_pass || "", to: P.mail_to, send: true});
+        $("mailMsg").innerHTML = `<div class="msg ${r.ok ? "ok" : "bad"}">${esc(r.message)}</div>`;
+        b.disabled = false; b.textContent = "Send another";
+      };
+  }},
+  {id: "care", title: "Maintenance", when: () => P.use_dashboard, render: () => `
+    <div class="kicker">${kick()}</div><h1>Nightly maintenance</h1>
+    <p class="lead">Once a night the server checks its disks and apps, restarts anything that stopped, installs updates, tidies up and makes backups. Pick a time when nobody is watching. You can change it later from the dashboard.</p>
+    <div class="card"><div class="grid">
+      <div><label class="f" for="f_daily_routine_frequency">How often</label>
+        <select id="f_daily_routine_frequency" data-k="daily_routine_frequency">
+        ${["daily", "weekly", "monthly"].map(v => `<option ${P.daily_routine_frequency === v ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      ${field("daily_routine_time", "At", {type: "time"})}
+    </div></div>
+    <div class="card"><h2>Passwords</h2><p class="help">Strong passwords for the databases and qBittorrent were made for you and are saved, readable only by you, in <code>${esc(S.profile_path)}</code>. Keep a copy of that file somewhere safe.</p>
+      <div class="grid">${field("qbit_user", "qBittorrent username", {placeholder: "admin"})}</div></div>`},
+  {id: "plex", title: "Plex", when: () => P.use_media_stack, render: () => `
+    <div class="kicker">${kick()}</div><h1>Link Plex to your account</h1>
+    <p class="lead">Plex links a new server to your Plex account with a <b>claim code</b>. The code only lasts <b>4 minutes</b>, so this step is right before the install.</p>
+    <div class="card">${links([{label: "Get your claim code", url: "https://www.plex.tv/claim/"}])}
+      ${howto(["Open the link, sign in to Plex (a free account is fine) and copy the code.", "Paste it below, then go straight on to the last step and press Install."])}
+      <div class="grid">${field("plex_claim", "Plex claim code", {secret: true, optional: true, placeholder: "claim-xxxxxxxxxxxxxxxxxxxx", hint: "Skip it if you don't use Plex, or link the server later from Plex's own settings page."})}</div>
+    </div>`},
+  {id: "review", title: "Review & install", render: () => {
+    const p = P, rows = [
+      ["Computer", `${esc(p.user)} at ${esc(p.lan_ip)} (home network ${esc(p.lan_cidr)})`, "machine"],
+      ["Media folder", esc(p.media_pool) + (p.use_media_stack ? ` · Nextcloud files in ${esc(p.nextcloud_data)}` : ""), "storage"],
+      ["Apps", [p.use_media_stack && "Media and photos", p.use_vpn_stack && "Downloads via VPN", p.use_dashboard && "Dashboard and self-healing", p.use_alerts && "Email alerts", p.use_local_glm && "Local AI"].filter(Boolean).join(" · ") || "none", "apps"],
+    ];
+    if (p.use_vpn_stack) rows.push(["VPN", `${esc(S.providers[p.vpn_provider] || p.vpn_provider)} · ${p.vpn_type === "wireguard" ? "WireGuard" : "OpenVPN"}${p.vpn_provider !== "custom" ? " · " + esc(p.vpn_server_countries) : ""}`, "vpn"]);
+    if (p.use_media_stack) rows.push(["Away from home", p.use_duckdns ? (p.duckdns_domains ? esc(p.duckdns_domains.split(",").map(s => s.trim() + ".duckdns.org").join(", ")) : "DuckDNS — names not entered yet") : (p.domain ? esc(p.domain) : "Home network only"), "remote"]);
+    if (p.use_alerts) rows.push(["Alerts", p.smtp_user ? `from ${esc(p.smtp_user)} to ${esc(p.mail_to || p.smtp_user)}` : "Email settings not entered yet", "alerts"]);
+    if (p.use_dashboard) rows.push(["Maintenance", `${esc(p.daily_routine_frequency)} at ${esc(p.daily_routine_time)}`, "care"]);
+    if (p.use_media_stack) rows.push(["Plex", S.profile._secrets_set.plex_claim ? "Claim code entered" : "Not linked (can do later)", "plex"]);
+    const errs = S.errors || [];
+    return `<div class="kicker">Last step</div><h1>Review and install</h1>
+    <p class="lead">Check everything, then install. It takes 10–30 minutes, mostly downloading the apps. You can watch the progress here.</p>
+    <div class="card"><dl class="review">${rows.map(([k, v, id]) => `<dt>${k} <button class="edit" data-goto="${id}">Change</button></dt><dd>${v}</dd>`).join("")}</dl></div>
+    ${errs.length ? `<div class="card"><h2>Needs attention</h2>${errs.map(e => `<div class="msg bad" style="display:flex;gap:12px;align-items:center"><span style="flex:1">${esc(e.msg)}</span>${e.step !== "review" ? `<button class="small" data-goto="${e.step}">Fix this</button>` : ""}</div>`).join("")}</div>` : ""}
+    <div class="card"><h2>Your computer's password</h2>
+      <p class="help">${S.detected.passwordless_sudo ? "This account can already install software without a password — leave this blank." : "Needed once to install software (it's your normal login password). It stays in memory only and is never saved."}</p>
+      <div class="grid"><div><label class="f" for="sudoPw">Password</label><input type="password" id="sudoPw" autocomplete="current-password"></div></div>
+      <div class="btns"><button class="primary" id="go" ${errs.length ? "disabled" : ""}>${S.dry_run ? "Run practice install" : "Install now"}</button>
+      ${errs.length ? `<span class="hint err">Fix the items above first.</span>` : ""}</div><div id="goMsg"></div>
+    </div>`;
+  }, after: () => {
+    document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => show(STEPS.findIndex(s => s.id === b.dataset.goto)));
+    $("go").onclick = async () => {
+      $("go").disabled = true; $("go").textContent = "Starting…";
+      const r = await api("/api/install", {sudo_password: $("sudoPw").value});
+      $("sudoPw").value = "";
+      if (!r.ok) { $("goMsg").innerHTML = `<div class="msg bad">${esc(r.message)}</div>`; $("go").disabled = false; $("go").textContent = "Install now"; return; }
+      showInstall();
+    };
+  }, noNext: true},
+];
+const ORDER = ["System packages", "Docker engine", "Storage paths", "Docker stacks", "Local scripts", "Systemd units", "Cron jobs", "Local AI (GLM)", "Start containers", "Verify"];
+const NICE = {"System packages": "Installing system packages", "Docker engine": "Setting up Docker", "Storage paths": "Checking your storage",
+  "Docker stacks": "Preparing the apps", "Local scripts": "Installing maintenance scripts", "Systemd units": "Setting up background services",
+  "Cron jobs": "Scheduling nightly maintenance", "Local AI (GLM)": "Downloading the AI model", "Start containers": "Starting the apps", "Verify": "Checking everything works"};
+
+function kick() { return `Step ${cur + 1} of ${STEPS.length}`; }
+function visible(i) { const s = STEPS[i]; return !s.when || s.when(); }
+function nav() {
+  const bad = new Set((S.errors || []).map(e => e.step));
+  $("nav").innerHTML = STEPS.map((s, i) => { const b = bad.has(s.id) && i < cur && visible(i), d = i < cur && visible(i) && !b;
+    return `<li data-i="${i}" class="${i === cur ? "active" : ""} ${d ? "done" : ""} ${b ? "bad" : ""} ${visible(i) ? "" : "off"}">
+    <span class="num">${d ? "✓" : b ? "!" : i + 1}</span>${esc(s.title)}</li>`; }).join("");
+  document.querySelectorAll("#nav li").forEach(li => li.onclick = async () => {
+    const i = +li.dataset.i; if (!visible(i) || installing()) return; await save(i); show(i);
+  });
+}
+const installing = () => $("main").dataset.mode === "install";
+function collectDuck() {
+  const n = [...document.querySelectorAll(".ddn")].map(e => e.value.trim().replace(/\.duckdns\.org$/, "")).filter(Boolean);
+  if (document.querySelector(".ddn")) P.duckdns_domains = n.join(",");
+}
+function show(i) {
+  cur = Math.max(0, Math.min(i, STEPS.length - 1));
+  while (!visible(cur) && cur < STEPS.length - 1) cur++;
+  const s = STEPS[cur];
+  $("main").dataset.mode = "";
+  $("main").innerHTML = s.render() + (s.noNext ? `<div class="btns">${cur ? `<button id="back">Back</button>` : ""}</div>` :
+    `<div class="btns">${cur ? `<button id="back">Back</button>` : ""}<span class="spacer"></span><button class="primary" id="next">${cur === 0 ? "Start" : "Continue"}</button></div><div id="stepErr"></div>`);
+  nav();
+  document.querySelectorAll("[data-rerender]").forEach(el => el.onchange = () => { collect(); show(cur); });
+  document.querySelectorAll("[data-pool]").forEach(b => b.onclick = () => { $("f_media_pool").value = b.dataset.pool; });
+  document.querySelectorAll("[data-nc]").forEach(b => b.onclick = () => { $("f_nextcloud_data").value = b.dataset.nc; });
+  document.querySelectorAll(".toggle input").forEach(t => t.onchange = () => { collect(); nav(); });
+  if (s.after) s.after();
+  const back = $("back");
+  if (back) back.onclick = async () => { collectDuck(); await save(); let j = cur - 1; while (j > 0 && !visible(j)) j--; show(j); };
+  const next = $("next");
+  if (next) next.onclick = async () => {
+    collectDuck(); if (P.domain === " ") P.domain = "";
+    await save(); let j = cur + 1; while (j < STEPS.length - 1 && !visible(j)) j++;
+    show(j); window.scrollTo(0, 0);
+  };
+  window.scrollTo(0, 0);
+}
+
+// ── install progress ───────────────────────────────────────────────────────
+function showInstall() {
+  $("main").dataset.mode = "install";
+  $("main").innerHTML = `<div class="kicker" id="insKick">Installing</div><h1 id="insTitle">Setting up your server…</h1>
+    <p class="lead" id="insLead">Keep this page open. It's fine to leave it running — progress is shown below.</p>
+    <div class="card"><div class="prog" id="prog"></div></div>
+    <div class="card"><h2>Details</h2><pre class="log" id="log"></pre></div><div id="done"></div>`;
+  pollNext = 0; poll();
+}
+async function poll() {
+  let r;
+  try { r = await api("/api/install?since=" + pollNext); } catch (e) { pollTimer = setTimeout(poll, 3000); return; }
+  pollNext = r.next;
+  const log = $("log");
+  if (r.lines.length) { log.textContent += r.lines.join("\n") + "\n"; log.scrollTop = log.scrollHeight; }
+  const res = Object.fromEntries(r.results.map(x => [x.name, x]));
+  $("prog").innerHTML = ORDER.map(n => {
+    const x = res[n], run = !x && r.current === n && r.running;
+    const skipped = x && /skipped|not selected/i.test(x.msg);
+    return `<div><span class="dot ${x ? (x.ok ? "ok" : "bad") : run ? "run" : ""}"></span>${esc(NICE[n] || n)}
+      ${skipped ? '<span class="hint">— not needed</span>' : x && !x.ok ? `<span class="hint err">— ${esc(x.msg)}</span>` : ""}</div>`;
+  }).join("");
+  if (!r.done) { pollTimer = setTimeout(poll, 1200); return; }
+  $("insKick").textContent = "Finished";
+  $("insTitle").textContent = r.failed ? "Finished, with problems" : (S.dry_run ? "Practice run finished" : "Your server is ready");
+  $("insLead").textContent = r.failed ? `${r.failed} part(s) didn't work — the red lines above say which. Fix the cause, then run the setup again: it picks up your saved answers and only redoes what's needed.`
+    : "Here's where to find everything. Each app asks you to create an account the first time you open it.";
+  $("done").innerHTML = r.links.length ? `<h2 style="margin:28px 0 12px">Open your apps</h2><div class="svc">${r.links.map(l => `<div class="card"><b>${esc(l.name)}</b>
+    <p class="help" style="margin:4px 0 10px">${esc(l.tip)}</p><a class="open" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">Open ${esc(l.name)}</a></div>`).join("")}</div>` : "";
+}
+
+// ── boot ───────────────────────────────────────────────────────────────────
+(async () => {
+  try {
+    if (!TOKEN) throw new Error("Open the full address printed in the terminal — it ends with a #key.");
+    S = await api("/api/state");
+    P = {...S.profile};
+    $("osline").textContent = S.detected.os;
+    const r = await api("/api/install?since=0");
+    if (r.running || r.done) { show(STEPS.length - 1); showInstall(); return; }
+    show(S.step || 0);
+  } catch (e) {
+    $("main").innerHTML = `<h1>Can't open the setup</h1><div class="msg bad">${esc(e.message)}</div>`;
+  }
+})();
+</script>
+</body>
+</html>

@@ -19,8 +19,12 @@ from .util import have, log, run
 
 class Ctx:
     def __init__(self, profile: Profile, plat: Platform, sudo, dry_run=False,
-                 repo_root: Path | None = None):
+                 repo_root: Path | None = None, update_only=False):
         self.profile = profile
+        # update_only: the dashboard's "Update" button (app-update.py) re-renders
+        # scripts and the page only — no sudo, and settings files the user may
+        # have changed since (VPN name, DuckDNS, alert mail) are left alone.
+        self.update_only = update_only
         self.plat = plat
         self.sudo = sudo
         self.dry_run = dry_run
@@ -253,8 +257,18 @@ def write_vpn_extras(p: Profile, vpn_dir: Path) -> None:
 
 
 def write_secret_env(path: Path, env: dict) -> None:
+    """Write KEY=value lines (chmod 600). Keys already in the file that this
+    call has no value for are kept, so a re-install or update never wipes a
+    key added later (e.g. PROWLARR_KEY, filled in after Prowlarr's first run)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{k}={v}" for k, v in env.items() if v]
+    merged = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k.strip() and not k.lstrip().startswith("#"):
+                merged[k.strip()] = v
+    merged.update({k: v for k, v in env.items() if v})
+    lines = [f"{k}={v}" for k, v in merged.items() if v]
     path.write_text("\n".join(lines) + "\n")
     path.chmod(0o600)
 
@@ -333,15 +347,25 @@ def install_scripts(ctx: Ctx) -> tuple[bool, str]:
                              '"prowlarr", "radarr", "sonarr", "flaresolverr", '
                              '"chrome", "jellyseerr"]\n}\n')
             netns.chmod(0o600)
+        # Keep the answers for the dashboard's Update button and for
+        # re-running setup (chmod 600 in a 700 folder; the passwords in it
+        # are also in the stacks' .env files).
+        if not ctx.update_only:
+            pdir = Path.home() / ".config/copperarch-media"
+            pdir.mkdir(parents=True, exist_ok=True)
+            pdir.chmod(0o700)
+            ctx.profile.save(pdir / "setup-profile.yaml")
+        keep = lambda f: ctx.update_only and f.exists()   # noqa: E731
         # duckdns
-        if ctx.profile.use_duckdns:
+        if ctx.profile.use_duckdns and not keep(Path.home() / ".config/duckdns/duckdns.env"):
             ddir = Path.home() / ".config/duckdns"
             ddir.mkdir(parents=True, exist_ok=True)
             write_secret_env(ddir / "duckdns.env", {
                 "DUCKDNS_DOMAINS": ctx.profile.duckdns_domains,
                 "DUCKDNS_TOKEN": ctx.profile.duckdns_token})
         # alerts
-        if ctx.profile.use_alerts and ctx.profile.smtp_host:
+        if ctx.profile.use_alerts and ctx.profile.smtp_host \
+                and not keep(Path.home() / ".dbmedia/alert-email.conf"):
             hdir = Path.home() / ".dbmedia"
             hdir.mkdir(parents=True, exist_ok=True)
             write_secret_env(hdir / "alert-email.conf", {
@@ -355,7 +379,11 @@ def install_scripts(ctx: Ctx) -> tuple[bool, str]:
         if ctx.profile.use_vpn_stack:
             rotate_key()
             # name of the active VPN, shown on the dashboard's VPN card
-            (conf / "vpn-name").write_text(ctx.profile.vpn_label + "\n")
+            if not keep(conf / "vpn-name"):
+                (conf / "vpn-name").write_text(ctx.profile.vpn_label + "\n")
+        if ctx.update_only:
+            return True, (f"{n} scripts + dashboard page updated (system settings "
+                          "unchanged — run setup again to apply those)")
         # docker-log-clean (root-owned helper) + routine sudo rules
         etc = ctx.tpl / "etc"
         if (etc / "docker-log-clean.sh").exists():

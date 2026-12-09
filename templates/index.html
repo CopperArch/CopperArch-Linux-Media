@@ -254,9 +254,16 @@
   .verdict.clickable:active{transform:scale(.97)}
 
   /* repair overlay */
-  #overlay,#schedule-overlay,#info-overlay,#vpn-overlay{position:fixed;inset:0;background:rgba(5,9,14,.82);backdrop-filter:blur(4px);
+  #overlay,#schedule-overlay,#info-overlay,#vpn-overlay,#appupd-overlay{position:fixed;inset:0;background:rgba(5,9,14,.82);backdrop-filter:blur(4px);
     display:none;align-items:center;justify-content:center;z-index:50}
-  #overlay.on,#schedule-overlay.on,#info-overlay.on,#vpn-overlay.on{display:flex}
+  #overlay.on,#schedule-overlay.on,#info-overlay.on,#vpn-overlay.on,#appupd-overlay.on{display:flex}
+  #appupd-overlay .ver{font-size:20px;color:var(--ink);margin:2px 0 4px}
+  #appupd-overlay .rel{margin:12px 0 0}
+  #appupd-overlay .rel b{color:var(--accent);font-size:12px}
+  #appupd-overlay .rel ul{margin:5px 0 0;padding-left:18px;line-height:1.5}
+  #appupd-overlay .rel li{margin:2px 0}
+  #appupd-overlay .warnbox{margin-top:12px;padding:8px 10px;border-radius:7px;border-left:3px solid var(--warn,#f5a623);background:rgba(245,166,35,.08)}
+  #update-dot{display:none;margin-left:8px;padding:2px 8px;border-radius:999px;background:var(--accent);color:#04111c;font-size:10.5px;font-weight:700;cursor:pointer;vertical-align:middle}
   .sheet{width:min(980px,94vw);max-height:88vh;display:flex;flex-direction:column;
     background:#0e141d;border:1px solid var(--edge);border-radius:12px;overflow:hidden;
     box-shadow:0 24px 70px rgba(0,0,0,.6)}
@@ -348,7 +355,7 @@
       <h3>About This System</h3>
       <div class="log" style="padding:14px 18px">
         <div class="tiny" style="margin-bottom:12px;color:var(--faint)">
-          CopperArch Linux Media dashboard — version <strong id="about-version" style="color:var(--accent)">…</strong>
+          CopperArch Linux Media dashboard — version <strong id="about-version" style="color:var(--accent)">…</strong><span id="update-dot" title="An update is available">Update available</span>
         </div>
         <div class="tiny" style="border:1px solid rgba(227,160,8,.35);background:rgba(227,160,8,.08);
             border-radius:8px;padding:10px 12px;margin-bottom:16px;line-height:1.6">
@@ -493,6 +500,23 @@
         <span class="spacer" style="flex:1"></span>
         <button class="fixbtn" id="vpn-cancel">Cancel</button>
         <button class="fixbtn" id="vpn-save">Switch</button>
+      </div>
+    </div>
+  </div>
+  <div id="appupd-overlay" role="dialog" aria-modal="true" aria-labelledby="appupd-title">
+    <div class="sheet" style="width:min(560px,94vw)">
+      <h3 id="appupd-title">Update available</h3>
+      <div class="log" style="padding:14px 16px;font-size:12.5px;white-space:normal">
+        <div class="ver" id="appupd-ver"></div>
+        <div class="muted" id="appupd-sub"></div>
+        <div id="appupd-list"></div>
+        <div class="warnbox tiny hidden-if-empty" id="appupd-warn"></div>
+      </div>
+      <div class="foot">
+        <button class="fixbtn" id="appupd-skip" title="Don't offer this version again; you'll be told about the next one">Skip this update</button>
+        <span class="spacer" style="flex:1"></span>
+        <button class="fixbtn" id="appupd-later">Later</button>
+        <button class="fixbtn" id="appupd-go" style="border-color:var(--accent);color:var(--accent)">Update now</button>
       </div>
     </div>
   </div>
@@ -980,6 +1004,8 @@ const FIX_INFO = {
   restart_unit:       "Restarting the systemd --user unit.",
   topgrade:           "Updating Claude Code, its plugins, and OpenCode via topgrade.",
   docker_update_apply:"Recreating the container with the already-pulled newer image. If it's gluetun, the 7 containers sharing its network namespace are recreated together too.",
+  app_update_apply:  "Downloading the new version from GitHub and re-installing the scripts and this dashboard with your saved settings. Your apps, libraries and downloads are not touched. The dashboard reloads by itself when it's done.",
+  app_update_skip:   "Hiding this version. You'll be offered the next one when it comes out.",
   docker_update_skip: "Marking this image version as skipped — it won't be flagged again unless an even newer one shows up.",
 };
 
@@ -1126,6 +1152,55 @@ $("brand-info-btn").onclick = () => {
     .catch(() => { $("about-version").textContent = "unknown"; });
 };
 $("info-close").onclick = () => $("info-overlay").classList.remove("on");
+
+// ── project updates (app-update.py) ─────────────────────────────────────────
+// The nightly check writes app-update.json next to this page. A new version
+// is offered once per version: Update installs it, Skip hides that version for
+// good, Later asks again tomorrow. Nothing updates without the button.
+let appUpd = null;
+const LATER_KEY = "appupd-later";
+function showAppUpdate(){
+  const d = appUpd; if(!d || !d.available) return;
+  const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  $("appupd-ver").textContent = `Version ${d.latest}`;
+  $("appupd-sub").textContent = `You have ${d.current}. Here's what's new:`;
+  $("appupd-list").innerHTML = (d.changes || []).map(c =>
+    `<div class="rel"><b>${esc(c.version)}${c.date ? " · " + esc(c.date) : ""}</b><ul>${c.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`
+  ).join("") || `<div class="rel muted">No notes were published for this version.</div>`;
+  const warn = d.blocker ? d.blocker
+    : d.needs_setup ? "This update also changes system settings (services, sudo rules or the app setup). " +
+      "Update now installs the scripts and dashboard; to finish, run ./setup.sh in " + esc(d.repo) + " and press Install — your answers are already filled in." : "";
+  $("appupd-warn").innerHTML = warn; $("appupd-warn").style.display = warn ? "" : "none";
+  $("appupd-go").disabled = !d.can_apply;
+  $("appupd-overlay").classList.add("on");
+}
+async function loadAppUpdate(auto){
+  try{ appUpd = await (await fetch("app-update.json?_=" + Date.now(), {cache:"no-store"})).json(); }
+  catch(e){ appUpd = null; }
+  const on = appUpd && appUpd.available;
+  $("update-dot").style.display = on ? "inline-block" : "none";
+  if(!auto || !on || appUpd.skipped) return;
+  const later = JSON.parse(localStorage.getItem(LATER_KEY) || "{}");
+  if(later.v === appUpd.latest && Date.now() - later.t < 86400000) return;
+  showAppUpdate();
+}
+$("update-dot").onclick = () => { $("info-overlay").classList.remove("on"); showAppUpdate(); };
+$("appupd-later").onclick = () => {
+  if(appUpd) localStorage.setItem(LATER_KEY, JSON.stringify({v: appUpd.latest, t: Date.now()}));
+  $("appupd-overlay").classList.remove("on");
+};
+$("appupd-skip").onclick = async () => {
+  $("appupd-overlay").classList.remove("on");
+  await runFixes([{id:"app_update_skip", label:`Skip version ${appUpd.latest}`, args:{}}], "Skip update", null);
+  loadAppUpdate(false);
+};
+$("appupd-go").onclick = async () => {
+  $("appupd-overlay").classList.remove("on");
+  await runFixes([{id:"app_update_apply", label:`Update to ${appUpd.latest}`, args:{}}], "Updating", null);
+  if(jobResult && jobResult.ok) setTimeout(() => location.reload(), 8000);   // server restarts on the new code
+};
+loadAppUpdate(true);
+setInterval(() => loadAppUpdate(true), 6 * 3600 * 1000);
 $("info-overlay").onclick = e => { if(e.target.id==="info-overlay") $("info-overlay").classList.remove("on"); };
 
 // ── self-heal schedule change ──────────────────────────────────────────────

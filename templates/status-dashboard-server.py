@@ -444,6 +444,24 @@ def fix_docker_update_skip(args):
     return rc == 0, out or f"{n} update skipped"
 
 
+def fix_app_update_apply(args):
+    """Install the project update the popup offered (app-update.py apply):
+    fast-forward the installer checkout, re-render scripts + this page with
+    the saved setup answers, restart this server. No sudo involved."""
+    rc, out = sh(["python3", str(BIN / "app-update.py"), "apply"], timeout=900)
+    return rc == 0, out or "updated"
+
+
+def fix_app_update_skip(args):
+    rc, out = sh(["python3", str(BIN / "app-update.py"), "skip"], timeout=30)
+    return rc == 0, out or "skipped"
+
+
+def fix_app_update_check(args):
+    rc, out = sh(["python3", str(BIN / "app-update.py"), "check"], timeout=120)
+    return rc == 0, out or "checked"
+
+
 def fix_restart_unit(args):
     """Only user units — system units would need a password prompt nobody sees."""
     unit = args.get("unit", "")
@@ -778,6 +796,9 @@ FIXES = {
     "restart_unit": fix_restart_unit,
     "docker_update_apply": fix_docker_update_apply,
     "docker_update_skip": fix_docker_update_skip,
+    "app_update_apply": fix_app_update_apply,
+    "app_update_skip": fix_app_update_skip,
+    "app_update_check": fix_app_update_check,
     "topgrade": fix_topgrade,
 }
 

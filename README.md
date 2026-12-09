@@ -118,11 +118,59 @@ Fedora tomorrow) and you get the same setup.
 - **No profile?** Start fresh: the wizard asks the questions and generates
   strong passwords for every service.
 
-## Usage
+## Quick start: guided setup
 
 ```bash
-# graphical wizard (tkinter)
+git clone https://github.com/CopperArch/CopperArch-Linux-Media.git
+cd CopperArch-Linux-Media
+./setup.sh
+```
+
+`setup.sh` installs Python and PyYAML if they're missing (Ubuntu/Debian,
+Fedora, Arch, openSUSE), then opens the **guided setup** in your web browser.
+It goes one step at a time: this computer, storage, which apps, your VPN,
+watching away from home, email alerts, nightly maintenance, Plex. Each step
+explains what it's for, has buttons that open the exact page where you get
+what it asks for (your VPN provider's manual-setup page, DuckDNS, Gmail app
+passwords, the Plex claim page), and checks what you type — the DuckDNS token
+and the email settings can be tested on the spot. Answers are saved as you go
+(`~/.config/copperarch-media/setup-profile.yaml`, readable only by you), so you
+can stop and carry on later. The last page shows a summary, installs with a
+live progress view, and then links to every app with what to do first.
+
+- **Server without a screen?** Run `./setup.sh` over SSH; it prints an
+  `ssh -L …` line to open the setup from your own computer, or use
+  `./setup.sh --remote` to open it from any device at home (the address
+  carries a one-time key).
+- **Practice run:** `./setup.sh --dry-run` goes through everything and changes
+  nothing.
+
+## Updates
+
+When a new version is published here, each installed dashboard **offers** it —
+nothing updates by itself. Once a night the machine checks GitHub (it only
+downloads the list of changes) and the dashboard shows a popup with what the
+new version adds and three buttons:
+
+- **Update now** — installs the new scripts and dashboard with your saved
+  settings; your apps, libraries and downloads aren't touched.
+- **Skip this update** — that version isn't offered again; the next one is.
+- **Later** — asks again tomorrow.
+
+The About panel (click the logo) also shows an *Update available* badge. If
+an update changes system settings too (services, sudo rules, the app stacks),
+the popup says so: run `./setup.sh` again and press Install — your answers are
+already filled in. Installs made before this feature need `./setup.sh` once to
+save their answers; after that, updates come through the popup.
+
+## Other ways to install
+
+```bash
+# guided setup in the browser (same as ./setup.sh)
 python3 install.py
+
+# the older desktop wizard (needs tkinter)
+python3 install.py --tk
 
 # terminal installer
 python3 install.py --cli
@@ -141,8 +189,9 @@ Every step that changes the system shows an explicit **accept** prompt:
 system packages, Docker engine, config writes, cron jobs, starting
 containers. Untick what you don't want; the installer is safe to re-run.
 
-After the install, the profile can be saved for reuse
-(`--save-profile my-profile.yaml`, or the GUI's "Save profile…" button).
+Every install keeps its answers in `~/.config/copperarch-media/setup-profile.yaml`
+(chmod 600) for updates and re-runs; `--save-profile my-profile.yaml` (or the
+GUI's "Save profile…" button) saves a copy elsewhere for another machine.
 
 ## Distro support
 
@@ -329,7 +378,10 @@ the stack as `.env.bak-<date>`.
 ## Repository layout
 
 ```
-install.py              # entry point (GUI by default, --cli fallback)
+setup.sh                # one-command start: Python check, then the guided setup
+install.py              # entry point (guided setup by default, --tk, --cli)
+installer/web.py        # guided setup server (browser GUI, stdlib only)
+installer/web/index.html  # guided setup pages
 installer/cli.py        # terminal installer
 installer/gui.py        # tkinter wizard
 lib/platform.py         # distro detect + package maps

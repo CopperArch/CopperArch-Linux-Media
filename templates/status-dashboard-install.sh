@@ -54,22 +54,14 @@ if [[ ! -f "$PAGE" ]]; then
 fi
 [[ -f "$PAGE" ]] || { say "[FAIL] $PAGE missing (restore System-Recovery/desktop-dashboard/index.html)"; exit 1; }
 
-# Project version shown in the dashboard's About panel (click the logo). The
-# installer writes $SHARE/VERSION and records where its checkout lives in
-# source-repo; if that checkout is still around, follow its VERSION so the
-# panel stays right after a `git pull` without re-running the installer.
-SRC_REPO="$(cat "$HOME/.config/status-dashboard/source-repo" 2>/dev/null || true)"
-# GitHub bumps VERSION by itself on every merge (.github/workflows/
-# bump-version.yml), so fetch it first — only as a fast-forward, and only
-# when the checkout is clean and not in the middle of other work.
-if [[ -n "$SRC_REPO" && -d "$SRC_REPO/.git" ]] && command -v git >/dev/null 2>&1 \
-   && [[ -z "$(git -C "$SRC_REPO" status --porcelain 2>/dev/null)" ]] \
-   && [[ "$(git -C "$SRC_REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" ]]; then
-    GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$SRC_REPO" pull -q --ff-only >/dev/null 2>&1 || true
-fi
-if [[ -n "$SRC_REPO" && -f "$SRC_REPO/VERSION" ]] && ! cmp -s "$SRC_REPO/VERSION" "$SHARE/VERSION"; then
-    cp "$SRC_REPO/VERSION" "$SHARE/VERSION"
-    say "[FIX]  dashboard version is now $(head -1 "$SHARE/VERSION")"
+# Project updates. $SHARE/VERSION is the version actually installed (the
+# installer and the dashboard's Update button write it). New versions on
+# GitHub are only CHECKED here, never pulled: app-update.py fetches, reads
+# what changed from CHANGELOG.md, and the dashboard shows a popup with
+# Update / Skip / Later. (Before, this pulled the checkout and copied VERSION,
+# so the panel showed a version whose scripts were never installed.)
+if [[ -x "$BIN/app-update.py" ]]; then
+    say "  app update: $(python3 "$BIN/app-update.py" check 2>&1 | tail -1)"
 fi
 
 # Screen size, so the window matches the display rather than assuming 1080p.
