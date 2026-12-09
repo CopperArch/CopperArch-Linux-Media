@@ -317,7 +317,9 @@ the stack as `.env.bak-<date>`.
    deleted and searched again, after ffprobe confirms no track is titled
    English). CAM/TS early releases are searched for a better copy every 3
    hours (and nightly), so Radarr swaps the file as soon as one exists —
-   for profiles with "Upgrades Allowed" on. Everything else (Immich, Portainer, Tugtainer, WatchState,
+   for profiles with "Upgrades Allowed" on — and the replaced CAM copy is
+   deleted from Radarr's recycle bin (if one is set) within the hour.
+   Everything else (Immich, Portainer, Tugtainer, WatchState,
    Caddy, gluetun, Prowlarr's own dependency `flaresolverr`) is updated
    nightly by `docker-update-gate.py auto`: a database dump before any
    Nextcloud DB update, gluetun recreated together with every container

@@ -3224,6 +3224,68 @@ def cam_upgrade_search(force=False):
         log(f"  [WARN] Radarr CAM upgrade search failed: {e}")
 
 
+def _RB_TO_HOST(path):
+    """Radarr container path -> host path, via the container's mounts."""
+    try:
+        out = subprocess.run(["docker", "inspect", "radarr"], capture_output=True, text=True, timeout=30).stdout
+        for dst, src in sorted(((m["Destination"], m["Source"]) for m in json.loads(out)[0]["Mounts"]),
+                               key=lambda x: -len(x[0])):
+            if path == dst or path.startswith(dst.rstrip("/") + "/"):
+                return src + path[len(dst):]
+    except Exception:
+        pass
+    return None
+
+
+def purge_replaced_cams(days=3):
+    """Delete a CAM file from Radarr's recycle bin as soon as an upgrade has
+    replaced it (otherwise it sits there for the bin's cleanup period). Only
+    files Radarr's history says were CAM-quality AND deleted for reason
+    'Upgrade'. Nothing to do when Radarr has no recycle bin set (it then
+    deletes replaced files itself)."""
+    try:
+        rb = (arr_get(RADARR, "/config/mediamanagement").get("recycleBin") or "").rstrip("/")
+    except Exception as e:
+        log(f"  [WARN] Radarr settings unavailable ({e})"); return
+    if not rb:
+        log("  [OK]   Radarr has no recycle bin: replaced CAM copies are deleted straight away")
+        return
+    host_rb = _RB_TO_HOST(rb)
+    if not host_rb or not os.path.isdir(host_rb):
+        log(f"  [WARN] Radarr recycle bin {rb} not found on this machine; skipped")
+        return
+    try:
+        h = arr_get(RADARR, "/history?pageSize=200&eventType=6&sortKey=date&sortDirection=descending")
+    except Exception as e:
+        log(f"  [WARN] Radarr history unavailable ({e})"); return
+    from datetime import datetime
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for r in h.get("records", []):
+        try:
+            when = datetime.fromisoformat(r["date"].replace("Z", "+00:00")).timestamp()
+        except Exception:
+            continue
+        if when < cutoff:
+            break
+        q = ((r.get("quality") or {}).get("quality") or {}).get("name")
+        if (r.get("data") or {}).get("reason") != "Upgrade" or q not in CAM_QUALITIES:
+            continue
+        src = r.get("sourceTitle") or ""
+        if not src.startswith("/"):
+            continue
+        folder, fn = os.path.basename(os.path.dirname(src)), os.path.basename(src)
+        f = os.path.join(host_rb, folder, fn)
+        if os.path.isfile(f):
+            os.remove(f); removed += 1
+            log(f"  [FIX ] deleted replaced CAM copy: {folder}/{fn}")
+            d = os.path.dirname(f)
+            if not os.listdir(d):
+                os.rmdir(d)
+    if not removed:
+        log("  [OK]   no replaced CAM copies waiting in the recycle bin")
+
+
 # ── foreign-dub purge ─────────────────────────────────────────────────────────
 def _has_english(langs):
     return any(l.strip().lower() in ("eng", "en", "english") for l in langs)
@@ -3442,6 +3504,10 @@ def main():
     fix_black_thumbnails()
     poster_badges()
     cam_upgrade_search(force=True)
+    try:
+        purge_replaced_cams()
+    except Exception as e:
+        log(f"  [WARN] replaced-CAM cleanup crashed: {e}")
 
     log("Film matches and collections:")
     try:
@@ -3486,6 +3552,10 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"    [FAIL] poster badge check crashed: {e}", flush=True)
         cam_upgrade_search()      # gated: at most every 3 hours
+        try:
+            purge_replaced_cams()
+        except Exception as e:
+            print(f"    [FAIL] replaced-CAM cleanup crashed: {e}", flush=True)
         flush_alerts()
         sys.exit(0)
     # --black-thumbs: just the black poster/thumbnail check (manual runs).
