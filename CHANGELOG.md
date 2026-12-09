@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.33 - 2026-12-09
+- Self-heal: delete replaced CAM copies from Radarr's recycle bin
+
 ## 0.10.32 - 2026-12-09
 - Self-heal: search for better copies of CAM movies every 3 hours
 
