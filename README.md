@@ -338,8 +338,11 @@ the stack as `.env.bak-<date>`.
    qBittorrent's WebUI is published on localhost and the LAN address only.
    VPN exit rotation is left to the hourly `gluetun-rotate.sh` cron (the
    nightly routine no longer restarts gluetun itself, and the hourly job
-   skips its switch while the routine is running); it retries bad exits
-   and alerts by email
+   skips its switch while the routine is running). When a server won't
+   connect (some answer AUTH_FAILED even with good credentials) it tries
+   up to five other countries, then the last one that worked, and a
+   5-minute watchdog (`gluetun-rotate.sh --if-down`) reconnects as soon as
+   the tunnel drops instead of waiting for the next hour. It alerts by email
    (`send-alert.py`, debounced so a prolonged outage sends one mail, not one
    an hour) if the tunnel won't come back — `media-stack-selfheal.py` also
    checks the tunnel directly (`vpn_tunnel_health()`) rather than trusting

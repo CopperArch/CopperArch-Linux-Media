@@ -27,6 +27,18 @@ CTRL="http://127.0.0.1:8000"
 MAX_WAIT=150
 MIN_MBPS=40
 MAX_TRIES=3
+MAX_FAIL_COUNTRIES=5   # countries to try when a connect fails (auth/no IP)
+GOOD_FILE="${HOME}/.local/state/gluetun-last-good-country"
+
+# Only one copy at a time (hourly run + 5-minute watchdog).
+exec 9>"${HOME}/.local/state/gluetun-rotate.lock"
+flock -n 9 || exit 0
+
+# --if-down: watchdog mode (cron every 5 min). Does nothing while the tunnel
+# works; otherwise runs the full reconnect below. Some provider servers keep
+# answering AUTH_FAILED even with good credentials; without this the tunnel
+# could stay down until the next hourly run.
+IF_DOWN=0; [ "${1:-}" = "--if-down" ] && IF_DOWN=1
 
 mkdir -p "$(dirname "$LOG")"
 # Keep the log bounded (it used to grow without limit).
@@ -36,7 +48,7 @@ log() { printf '%s %s\n' "$(date -Is)" "$*" >> "$LOG"; }
 # Recreate/start any missing container FIRST. Otherwise a missing gluetun makes
 # this script bail at the "gluetun not running" check below, and nothing heals
 # the stack until the nightly routine.
-python3 "${HOME}/.local/bin/media-stack-selfheal.py" --containers >> "$LOG" 2>&1 || true
+[ "$IF_DOWN" = 1 ] || python3 "${HOME}/.local/bin/media-stack-selfheal.py" --containers >> "$LOG" 2>&1 || true
 
 # 2026-12-09: don't switch the tunnel in the middle of the 3am routine (the
 # 03:17 run used to change the VPN while its qBittorrent/arr steps ran). The
@@ -45,6 +57,15 @@ RUNNING="${HOME}/.local/state/daily-routine.running"
 if [ -s "$RUNNING" ] && kill -0 "$(cat "$RUNNING")" 2>/dev/null; then
   log "daily routine running - not rotating this hour"
   exit 0
+fi
+
+if [ "$IF_DOWN" = 1 ]; then
+  docker ps --format '{{.Names}}' | grep -qx gluetun || exit 0  # selfheal's job
+  for _ in 1 2; do  # two misses 20 s apart, so one slow lookup is not an outage
+    docker exec gluetun wget -qO- --timeout=10 https://api.ipify.org >/dev/null 2>&1 && exit 0
+    sleep 20
+  done
+  log "watchdog: tunnel down, reconnecting"
 fi
 
 [ -r "$KEY_FILE" ] || { log "ERROR: no key at $KEY_FILE"; exit 1; }
@@ -144,11 +165,18 @@ cycle() {
     ctrl PUT /v1/vpn/status '{"status":"running"}' >/dev/null
   fi
   sleep 5
-  # Wait for the tunnel to come back and hand us an address.
+  # Wait for the tunnel to come back and hand us an address. A server that
+  # answers AUTH_FAILED keeps doing so (gluetun just loops on it), so two of
+  # those since this cycle began = give up on it now, not after MAX_WAIT.
+  local since; since="$(date -u -d '-10 sec' +%Y-%m-%dT%H:%M:%SZ)"
   for _ in $(seq 1 $((MAX_WAIT / 3))); do
     sleep 3
     NEW="$(ip_now)"
     [ -n "$NEW" ] && return 0
+    if [ "$(docker logs --since "$since" gluetun 2>&1 | grep -c AUTH_FAILED)" -ge 2 ]; then
+      log "${TARGET:-server}: AUTH_FAILED, giving up on it"
+      return 1
+    fi
   done
   return 1
 }
@@ -164,9 +192,28 @@ fi
 # outright while others work fine -- a second cycle often lands on a
 # working one within the same hourly run instead of leaving the tunnel down
 # for up to an hour.
+# On failure move to ANOTHER country each time (retrying the same one tends
+# to land on the same rejecting server), then fall back to the last country
+# that worked.
 if ! cycle; then
-  log "first cycle got no public IP, retrying once more"
-  cycle
+  if [ "${#COUNTRIES[@]}" -ge 2 ]; then
+    TRIED=("$TARGET")
+    for _ in $(seq 2 "$MAX_FAIL_COUNTRIES"); do
+      TARGET="$(pick_country "$TARGET")"
+      [[ " ${TRIED[*],,} " == *" ${TARGET,,} "* ]] && TARGET="$(pick_country "$TARGET")"
+      TRIED+=("$TARGET")
+      log "no connection, trying ${TARGET} instead"
+      cycle && break
+    done
+    if [ -z "${NEW:-}" ] && [ -s "$GOOD_FILE" ]; then
+      TARGET="$(cat "$GOOD_FILE")"
+      log "falling back to last working country ${TARGET}"
+      cycle || true
+    fi
+  else
+    log "first cycle got no public IP, retrying once more"
+    cycle || true
+  fi
 fi
 
 if [ -z "${NEW:-}" ]; then
@@ -176,7 +223,7 @@ if [ -z "${NEW:-}" ]; then
     if [ -x "$SEND_ALERT" ]; then
       TAIL="$(docker logs --tail 15 gluetun 2>&1)"
       "$SEND_ALERT" "[homelab] gluetun VPN tunnel is down" \
-        "gluetun-rotate.sh could not get a public IP through the tunnel after two reconnect cycles. Prowlarr/qBittorrent/Sonarr/Radarr are cut off from the internet until this recovers.
+        "gluetun-rotate.sh could not get a public IP through the tunnel after trying several countries. Prowlarr/qBittorrent/Sonarr/Radarr are cut off from the internet until this recovers.
 
 Last known good exit: ${OLD:-unknown}
 
@@ -201,6 +248,7 @@ while [ "$MBPS" -lt "$MIN_MBPS" ] && [ "$tries" -lt "$MAX_TRIES" ]; do
 done
 [ -n "${NEW:-}" ] || { log "ERROR: tunnel lost while looking for a faster server"; exit 1; }
 CODE="$(exit_code || true)"
+[ -n "$TARGET" ] && printf '%s' "$TARGET" > "$GOOD_FILE"
 log "now in ${TARGET:-$(country_now)} (Cloudflare sees ${CODE:-?}), ${MBPS} Mbit/s"
 # For the dashboard: where the tunnel actually is (gluetun's own lookup is
 # often rate-limited and stays on an old answer).
