@@ -54,6 +54,7 @@ SCAN_SKIP_DIRS = (".cache", ".local/share/Trash", "snap", ".npm", ".cargo",
 SCAN_MAX_MB = 200   # skip big media files; malware isn't a 4 GB .mkv
 
 ACCEPT = "--accept" in sys.argv[1:]
+SUDO_TYPO_WINDOW = timedelta(minutes=5)
 fails = []
 
 
@@ -171,6 +172,11 @@ def login_audit():
         return
     since = datetime.now(timezone.utc) - timedelta(hours=24)
     accepted, failed, sudo_fail, acct = [], {}, 0, []
+    # 2026-12-10: a mistyped password retried straight away is not an attack.
+    # Keep (time, user, tty) of each sudo failure and success so a failure
+    # followed by a success from the same user on the same terminal within
+    # SUDO_TYPO_WINDOW counts as a typo instead of a warning.
+    sudo_fails, sudo_oks = [], []
     with open(AUTH_LOG, errors="replace") as f:
         for line in f:
             try:
@@ -190,6 +196,11 @@ def login_audit():
             if "sudo:" in line and ("authentication failure" in line
                                     or "incorrect password attempt" in line):
                 sudo_fail += 1
+                fm = re.search(r"tty=(\S*).*?user=(\S+)", line)
+                sudo_fails.append((ts, fm.group(2) if fm else "", fm.group(1) if fm else ""))
+            sm = re.search(r"sudo: +(\S+) : +TTY=(\S+) ;.*COMMAND=", line)
+            if sm:
+                sudo_oks.append((ts, sm.group(1), sm.group(2)))
             if re.search(r"(useradd|groupadd|usermod|userdel|chpasswd|passwd)\[\d+\]:", line) \
                     and re.search(r"new user|new group|add '|delete user|changed|password changed",
                                   line):
@@ -207,8 +218,19 @@ def login_audit():
              ", ".join(f"{ip} x{n}" for ip, n in top) + ") — someone is guessing passwords")
     else:
         ok(f"failed SSH logins in the last day: {nfail}")
-    if sudo_fail:
-        warn(f"{sudo_fail} failed sudo password attempt(s) in the last day")
+    def _typo(f):
+        fts, fuser, ftty = f
+        return bool(ftty) and any(
+            u == fuser and t == ftty and timedelta(0) <= ots - fts <= SUDO_TYPO_WINDOW
+            for ots, u, t in sudo_oks)
+    real = [f for f in sudo_fails if not _typo(f)]
+    typos = len(sudo_fails) - len(real)
+    if real or sudo_fail > len(sudo_fails):
+        warn(f"{sudo_fail - typos} failed sudo password attempt(s) in the last day"
+             + (f" (plus {typos} typo(s) retried successfully)" if typos else ""))
+    elif typos:
+        ok(f"failed sudo password attempts in the last day: {typos}, "
+           f"all mistypes followed by a successful retry on the same terminal")
     # --accept also acknowledges account changes you made yourself (e.g. your own password
     # change), so they stop showing as a failure for the rest of the 24-hour window.
     ackf = CONF / "intrusion-accepted-account-events.json"

@@ -200,7 +200,13 @@ log "  Pending $PKG_MGR upgrades: $UPGRADABLE_COUNT"
 if [[ -z "$SECURITY_COUNT" ]]; then
     log "  [OK]   This distro has no separate security channel — every update is counted above"
 elif [[ "$SECURITY_COUNT" -gt 0 ]]; then
-    warn "  [WARN] $SECURITY_COUNT of those are security updates"
+    # 2026-12-10: this used to warn every night even though step 10 installs
+    # them ~15 min later. Full runs re-check after step 10 and warn only then.
+    if $QUICK; then
+        warn "  [WARN] $SECURITY_COUNT of those are security updates"
+    else
+        log "  [INFO] $SECURITY_COUNT of those are security updates — installed in the System Update step below"
+    fi
 else
     log "  [OK]   No pending security updates"
 fi
@@ -598,6 +604,12 @@ if ! $QUICK; then
         log "  [OK]   $PKG_MGR upgrade completed"
     else
         warn "  $PKG_MGR upgrade finished with errors — continuing"
+    fi
+    SECURITY_LEFT=$(pkg_security_count)
+    if [[ -n "$SECURITY_LEFT" && "$SECURITY_LEFT" -gt 0 ]]; then
+        warn "  [WARN] $SECURITY_LEFT security update(s) still pending after the upgrade (held back or phased)"
+    elif [[ -n "$SECURITY_COUNT" && "$SECURITY_COUNT" -gt 0 ]]; then
+        log "  [OK]   all $SECURITY_COUNT security update(s) installed"
     fi
 
     banner "Snap Updates"

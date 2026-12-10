@@ -55,6 +55,8 @@ import shutil
 import subprocess
 import sys
 import time
+import socket
+from datetime import datetime
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -1453,7 +1455,20 @@ def clean_orphaned_downloads(opener):
         log(f"  [FAIL] can't list torrents for cleanup: {e}")
         return
     active_names = {t.get("name", "") for t in ts}
+    # 2026-12-10: a torrent's display name need not match what it writes to
+    # disk (Above.the.Below...CinemaCity -> ...camrip.1080p.mkv; a Rebels
+    # torrent named without the episode title wrote a folder with it), so
+    # both looked "untracked". Map each torrent by its top-level entry on disk.
+    by_entry = {}
+    for t in ts:
+        cp, sp = t.get("content_path") or "", t.get("save_path") or ""
+        if cp and sp:
+            top = os.path.relpath(cp, sp).split(os.sep)[0]
+            if top and not top.startswith(".."):
+                by_entry[top] = t
+                active_names.add(top)
     complete_hashes = {t.get("hash", "") for t in ts if t.get("progress") == 1}
+    stuck_fixed = []
     PARTFILE_RE = re.compile(r"^\.([0-9a-f]{40})\.parts$")
 
     try:
@@ -1465,8 +1480,32 @@ def clean_orphaned_downloads(opener):
     removed, removed_partfiles, kept_unimported, removed_foreign = 0, 0, 0, 0
     kept_names = []
     for entry in entries:
-        if entry == "incomplete" or entry in active_names:
+        if entry == "incomplete":
             continue
+        if entry in active_names:
+            # Still a torrent. Normally fine (seeding an imported file), but a
+            # finished torrent whose files were never hardlinked into the
+            # library is a stuck import: resolve it or flag it.
+            t = by_entry.get(entry)
+            if (t and t.get("progress") == 1
+                    and t.get("category") in (RADARR["cat"], SONARR["cat"])
+                    and (NOW - (t.get("completion_on") or NOW)) / 3600 >= DOWNLOADS_GRACE_H):
+                full = os.path.join(DOWNLOADS_DIR, entry)
+                files = ([os.path.join(r, n) for r, _, ns in os.walk(full) for n in ns]
+                         if os.path.isdir(full) else [full])
+                try:
+                    unlinked = files and all(os.stat(f).st_nlink == 1 for f in files)
+                except FileNotFoundError:
+                    unlinked = False
+                if unlinked:
+                    res = resolve_stuck_import(opener, entry, t)
+                    if res:
+                        stuck_fixed.append(res)
+                    elif not clear_foreign_audio_download(opener, entry, full, files):
+                        kept_unimported += 1
+                        kept_names.append(entry)
+            continue
+
 
         # qBittorrent's own per-piece completion bitfield for a torrent,
         # named by infohash rather than display name (so the check above
@@ -1541,6 +1580,8 @@ def clean_orphaned_downloads(opener):
             f"left behind by a now-fully-complete torrent")
     if not removed and not removed_partfiles:
         log("  [OK]   no orphaned downloads to clean")
+    for msg in stuck_fixed:
+        log(f"  [FIX ] {msg}")
     if removed_foreign:
         log(f"  [FIX ] cleared {removed_foreign} download(s) the *arr refused for foreign audio "
             f"(release blocklisted, torrent and file removed — the library copy is untouched)")
@@ -1555,6 +1596,101 @@ def clean_orphaned_downloads(opener):
 # because of foreign audio, blocklist that release, remove its torrent and the file. Anything
 # refused for another reason is still left for a person to look at.
 ARR_DOWNLOADS = "/data/media/downloads"    # DOWNLOADS_DIR as Radarr/Sonarr see it (/mnt/storage -> /data/media)
+
+
+def resolve_stuck_import(opener, entry, t):
+    """A finished torrent the *arr grabbed but never imported. Returns a log
+    message if it was resolved, else None (left for a person).
+
+    2026-12-10, two cases from one night:
+      - Radarr: "found multiple movies: Above & Below (2026), Above the Below
+        (2026)" -- the grab history already says which movie it was for, so
+        import it into that one (hardlink, torrent keeps seeding).
+      - Sonarr: a Rebels S03E17 WEB-DL finished after a Bluray season pack had
+        been imported for the same episode -- superseded, so the torrent and
+        its files are only wasted space."""
+    h = (t.get("hash") or "").upper()
+    for arr, name in ((RADARR, "Radarr"), (SONARR, "Sonarr")):
+        if t.get("category") != arr["cat"]:
+            continue
+        try:
+            grabs = [r for r in arr_get(arr, f"/history?downloadId={h}&eventType=1&pageSize=50")
+                     .get("records", []) if (r.get("downloadId") or "").upper() == h]
+        except Exception:
+            return None
+        if not grabs:
+            return None
+        grabbed_at = min(r["date"] for r in grabs)
+        movie = arr is RADARR
+        ids = sorted({r["movieId"] if movie else r["episodeId"] for r in grabs})
+
+        def imported_since(i):
+            key = "movieId" if movie else "episodeId"
+            try:
+                recs = arr_get(arr, f"/history?{key}={i}&eventType=3&pageSize=20").get("records", [])
+            except Exception:
+                return False
+            return any(r.get("date", "") > grabbed_at
+                       and (r.get("downloadId") or "").upper() != h for r in recs)
+
+        try:
+            if movie:
+                have = [arr_get(arr, f"/movie/{i}").get("hasFile") for i in ids]
+            else:
+                have = [arr_get(arr, f"/episode/{i}").get("hasFile") for i in ids]
+        except Exception:
+            return None
+
+        if all(have):
+            # superseded only if another release was imported AFTER this grab
+            if not all(imported_since(i) for i in ids):
+                return None
+            try:
+                qbit_post(opener, "/api/v2/torrents/delete",
+                          {"hashes": t["hash"], "deleteFiles": "true"})
+            except Exception as e:
+                log(f"  [WARN] {name}: couldn't remove superseded '{entry[:60]}': {e}")
+                return None
+            return (f"{name}: '{entry[:60]}' finished after a better copy was already "
+                    f"imported — superseded torrent and files removed (library untouched)")
+
+        if movie and len(ids) != 1:
+            return None
+        try:
+            cands = arr_get(arr, f"/manualimport?downloadId={h}&filterExistingFiles=false")
+        except Exception:
+            return None
+        files = []
+        for c in cands:
+            reasons = " ".join(r.get("reason", "") for r in (c.get("rejections") or []))
+            if "Foreign Audio" in reasons or "Sample" in reasons:
+                return None
+            f = {"path": c["path"], "folderName": c.get("folderName", ""),
+                 "quality": c["quality"], "languages": c.get("languages") or [],
+                 "releaseGroup": c.get("releaseGroup", ""), "downloadId": h,
+                 "indexerFlags": c.get("indexerFlags", 0)}
+            if movie:
+                f["movieId"] = ids[0]
+            else:
+                eps = [e["id"] for e in (c.get("episodes") or [])]
+                sid = (c.get("series") or {}).get("id")
+                if not eps or not sid or not set(eps) <= set(ids):
+                    return None
+                f.update(seriesId=sid, episodeIds=eps)
+            files.append(f)
+        if not files:
+            return None
+        try:
+            request("POST", f"{arr['url']}/api/v3/command",
+                    {"X-Api-Key": arr["key"], "Content-Type": "application/json"},
+                    json.dumps({"name": "ManualImport", "files": files,
+                                "importMode": "copy"}).encode())
+        except Exception as e:
+            log(f"  [WARN] {name}: manual import of '{entry[:60]}' failed: {e}")
+            return None
+        return (f"{name}: '{entry[:60]}' was never imported (couldn't auto-match) — "
+                f"imported into the {'movie' if movie else 'episode(s)'} it was grabbed for")
+    return None
 
 
 def clear_foreign_audio_download(opener, entry, full, files):
@@ -1990,6 +2126,21 @@ def _tag_for_flaresolverr(ix, tag_id):
         return False
 
 
+def _retest_indexer_after_pause(ix, waits=(45, 90)):
+    """Retest one indexer after each pause in `waits`. True once it passes."""
+    hdr = {"X-Api-Key": PROWLARR["key"], "Content-Type": "application/json"}
+    for wait in waits:
+        time.sleep(wait)
+        try:
+            r = request("POST", f"{PROWLARR['url']}/api/v1/indexer/test",
+                        hdr, json.dumps(ix).encode(), timeout=180)
+            if r.status in (200, 202):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def verify_indexers():
     """Test every Prowlarr indexer, and repair the ones Cloudflare is blocking.
 
@@ -2102,6 +2253,15 @@ def verify_indexers():
                         continue
                 except Exception:
                     pass
+        # Fourth chance: a plain retest after a pause. 2026-12-10: Uindex
+        # (already flaresolverr-tagged, single mirror) failed testall with
+        # "no results" -- Prowlarr's log showed Cloudflare 429/1015 rate
+        # limits and connect drops right after the VPN rotation, and it passed
+        # a live test minutes later. A transient blip is not worth an alert.
+        if ix is not None and _retest_indexer_after_pause(ix):
+            log(f"  [OK]   {name}: failed testall ({why[:80]}) but passed a "
+                f"retest — transient (rate limit / VPN rotation), no action")
+            continue
         broken.append(f"{name} ({why[:120]})")
 
     if broken:
@@ -2668,11 +2828,51 @@ def _release_search(arr, query):
                              {"X-Api-Key": arr["key"]}, timeout=300))
 
 
+def _grabbed_recently(arr, title, since):
+    """True if the arr's history shows `title` grabbed at/after `since`."""
+    try:
+        hist = json.load(request(
+            "GET", f"{arr['url']}/api/v3/history?page=1&pageSize=50"
+                   f"&sortKey=date&sortDirection=descending&eventType=1",
+            {"X-Api-Key": arr["key"]}, timeout=60))
+    except Exception:
+        return False
+    for rec in hist.get("records", []):
+        if rec.get("sourceTitle") != title:
+            continue
+        try:
+            when = datetime.fromisoformat(rec["date"].replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            continue
+        if when.timestamp() >= since - 60:
+            return True
+    return False
+
+
 def _push_release(arr, rel):
-    request("POST", f"{arr['url']}/api/v3/release",
-            {"X-Api-Key": arr["key"], "Content-Type": "application/json"},
-            json.dumps({"guid": rel["guid"],
-                        "indexerId": rel["indexerId"]}).encode(), timeout=120)
+    """Ask the arr to grab one release. Raises if it was not grabbed.
+
+    2026-12-10: Radarr took >120 s to answer (it fetches the .torrent through
+    Prowlarr + FlareSolverr) and we logged "could not grab ... (timed out)"
+    although Radarr had sent it to qBittorrent. Wait longer, and on a timeout
+    check the grab history before calling it a failure."""
+    started = time.time()
+    try:
+        request("POST", f"{arr['url']}/api/v3/release",
+                {"X-Api-Key": arr["key"], "Content-Type": "application/json"},
+                json.dumps({"guid": rel["guid"],
+                            "indexerId": rel["indexerId"]}).encode(),
+                timeout=300)
+        return
+    except (TimeoutError, socket.timeout, urllib.error.URLError) as ex:
+        if isinstance(ex, urllib.error.HTTPError):
+            raise
+        last = ex
+    for _ in range(8):                      # up to ~4 more minutes
+        if _grabbed_recently(arr, rel.get("title", ""), started):
+            return
+        time.sleep(30)
+    raise last
 
 
 def _rank(rel):
