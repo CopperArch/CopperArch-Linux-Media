@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.36 - 2026-12-17
+- Dashboard: lock down the local server, faster collector, quieter alarms (#44)
+
 ## 0.10.35 - 2026-12-17
 - VPN: fail over to other countries and add a 5-minute tunnel watchdog (#43)
 
