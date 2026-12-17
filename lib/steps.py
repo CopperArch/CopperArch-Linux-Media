@@ -487,6 +487,10 @@ def install_cron(ctx: Ctx) -> tuple[bool, str]:
             entries.append("0 * * * * " + str(Path.home() / ".local/bin/empty-wastebins.sh"))
         if ctx.profile.use_vpn_stack and ctx.profile.vpn_rotate_hourly:
             entries.append("17 * * * * " + str(Path.home() / ".local/bin/gluetun-rotate.sh"))
+        if ctx.profile.use_vpn_stack:
+            # Watchdog: reconnects (via another country) within 5 minutes
+            # if the tunnel drops; does nothing while it is up.
+            entries.append("*/5 * * * * " + str(Path.home() / ".local/bin/gluetun-rotate.sh") + " --if-down")
         if entries and not ctx.plat.crontab_user(entries):
             return False, "crontab update failed"
         note = ""
