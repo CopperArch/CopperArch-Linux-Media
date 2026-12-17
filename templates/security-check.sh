@@ -220,7 +220,7 @@ if have cloudflared; then
     if newer "$CUR" "$NEW"; then
         if sudo -n "$(command -v cloudflared)" update >/dev/null 2>&1 || [[ $? -eq 11 ]]; then
             sudo -n systemctl restart cloudflared 2>/dev/null
-            warn "Fixed: cloudflared updated $CUR -> $(cloudflared --version 2>/dev/null | awk '{print $3}')"
+            ok "Updated: cloudflared $CUR -> $(cloudflared --version 2>/dev/null | awk '{print $3}')"
         else
             warn "cloudflared $CUR is out of date ($NEW is out) — sudo cloudflared update && sudo systemctl restart cloudflared"
         fi
@@ -238,7 +238,7 @@ if running caddy; then
         if (cd "$DIR" && docker compose build --pull caddy >/dev/null 2>&1 \
               && docker compose up -d caddy >/dev/null 2>&1); then
             sleep 3
-            warn "Fixed: Caddy updated $CUR -> $(docker exec caddy caddy version 2>/dev/null | awk '{print $1}')"
+            ok "Updated: Caddy $CUR -> $(docker exec caddy caddy version 2>/dev/null | awk '{print $1}')"
         else
             warn "Caddy $CUR is out of date ($NEW is out) and the rebuild failed — cd $DIR && docker compose build --pull caddy && docker compose up -d caddy"
         fi

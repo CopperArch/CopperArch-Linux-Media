@@ -35,7 +35,7 @@ AGENT_PANES=(claude opencode oa mm qw gpt gm hy ds)
 # "free:<openrouter model id>" panes (the picker's FREE tier) are agent panes
 # too. tmux session names can't hold ':' '.' or '/', so those are flattened.
 if [[ -z "${DASHBOARD_PANE_TMUX:-}" ]] && command -v tmux >/dev/null 2>&1 \
-   && { printf '%s\n' "${AGENT_PANES[@]}" | grep -qx -- "$PROG" || [[ "$PROG" == free:* ]]; }; then
+   && { grep -qx -- "$PROG" <<<"$(printf '%s\n' "${AGENT_PANES[@]}")" || [[ "$PROG" == free:* ]]; }; then
     export DASHBOARD_PANE_TMUX=1
     # Highlight-to-copy. The agents turn on mouse tracking and tmux passes
     # that through to ttyd's xterm.js, so a drag went to the app and nothing
@@ -205,7 +205,7 @@ local_chat() {   # local_chat <model> [ollama-run flags...] — interactive chat
     if ! ollama_up; then
         echo "ollama is not running — start it with:"
         echo "  systemctl --user start ollama.service"
-    elif ! ollama list 2>/dev/null | grep -q "^$model"; then
+    elif ! grep -q -- "^$model" <<<"$(ollama list 2>/dev/null)"; then
         echo "model $model not pulled yet — fetching it now"
         ollama pull "$model" && ollama run "$@" "$model"
     else

@@ -51,6 +51,10 @@ FAILED_SSH_WARN = 20
 FAILED_APP_WARN = 10
 SCAN_SKIP_DIRS = (".cache", ".local/share/Trash", "snap", ".npm", ".cargo",
                   ".rustup", ".gradle", "Android", "node_modules", ".dbmedia/staging")
+RKH_SAFE_HEAD = (r"PermitRootLogin' has not been set|"
+                 r"(User|Group) 'clamav' has been added")
+RKH_SAFE_ITEM = (r"/dev/shm/jack_db-\d+/|/etc/\.java\b|/etc/\.updated\b|"
+                 r"/etc/\.resolv\.conf\.systemd-resolved\.bak\b|The default value may be")
 SCAN_MAX_MB = 200   # skip big media files; malware isn't a 4 GB .mkv
 
 ACCEPT = "--accept" in sys.argv[1:]
@@ -133,6 +137,12 @@ def malware_scan():
                    f"--max-scansize={SCAN_MAX_MB}M", "--file-list", str(lst)], timeout=6 * 3600)
     hits = [l for l in out.splitlines() if l.endswith(" FOUND")]
     what = "full home scan" if full else "files changed in the last day"
+    # rc 2 only because files vanished mid-scan (Chrome temp files) is fine.
+    errs = [l for l in out.splitlines()
+            if l.strip() and not l.endswith(" FOUND")
+            and not re.search(r"No such file or directory|Can't access file", l)]
+    if rc == 2 and not errs:
+        rc = 0
     if hits:
         fail(f"MALWARE found ({what}): " + "; ".join(hits[:10]) +
              (f" (+{len(hits) - 10} more)" if len(hits) > 10 else "") +
@@ -153,7 +163,39 @@ def rootkit_scan():
     if "a password is required" in out or "sudo:" in out[:200]:
         skip("rootkit scan: needs the NOPASSWD sudo rule for rkhunter --check")
         return
-    warnings = [l.strip() for l in out.splitlines() if l.strip().startswith("Warning:")]
+    # Group each "Warning:" with its indented follow-on lines, then drop what is
+    # known to be normal on this box (2026-12-16): PipeWire's JACK database in
+    # /dev/shm, Java's /etc/.java, systemd's /etc/.updated and resolv backup,
+    # SSH root login left at the OpenSSH default (keys only), new clamav account.
+    blocks = []
+    for l in out.splitlines():
+        if l.strip().startswith("Warning:"):
+            blocks.append([l.strip()])
+        elif blocks and l.startswith((" ", "\t")) and l.strip():
+            blocks[-1].append(l.strip())
+    def harmless(b):
+        head, items = b[0], b[1:]
+        if re.search(RKH_SAFE_HEAD, head):
+            return True
+        if items and all(re.search(RKH_SAFE_ITEM, i) for i in items):
+            return True
+        return bool(re.search(RKH_SAFE_ITEM, head))
+    warnings = [" ".join(b) for b in blocks if not harmless(b)]
+    # "File properties have changed" after a system update: if Ubuntu's own package
+    # fingerprints (dpkg --verify) still match, the change came from apt, not an intruder.
+    changed = [w for w in warnings if "file properties have changed" in w.lower()]
+    if changed:
+        paths = sorted({m for w in changed for m in re.findall(r"File: (/\S+)", w)})
+        pkgs = set()
+        for path in paths:
+            rc, out = run(["dpkg", "-S", path])
+            if rc == 0:
+                pkgs.add(out.split(":")[0].strip())
+        rc, out = run(["dpkg", "--verify", *sorted(pkgs)]) if pkgs else (1, "")
+        if pkgs and rc == 0 and not any(path in out for path in paths):
+            warnings = [w for w in warnings if w not in changed]
+            ok(f"rkhunter: {len(paths)} system files changed by updates "
+                 f"({', '.join(sorted(pkgs))}); Ubuntu's fingerprints still match")
     rootkits = [w for w in warnings if re.search(r"rootkit|backdoor|trojan", w, re.I)]
     if rootkits:
         fail("rkhunter: " + "; ".join(rootkits[:5]))

@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from status_keys import load_env, load_netns
@@ -42,6 +42,22 @@ INTERESTING_MOUNTS = {"/", "{{MEDIA_POOL}}", "{{NEXTCLOUD_DATA}}",
                       "{{MEDIA_DISK1}}", "{{MEDIA_DISK2}}",
                       "{{MEDIA_DISK3}}", "/boot", "/boot/efi",
                       "/var/lib/docker"}
+
+
+# A temperature only counts as a problem when it stays high: brief turbo spikes
+# to 95C+ are normal for many CPUs. Readings over the last few minutes live here.
+HEAT_FILE = OUT_DIR / "heat-history.json"
+HEAT_SHARE, HEAT_KEEP = 0.92, 6        # warn when >= 92% of the limit in 4 of the last 6 readings
+# Containers you keep stopped on purpose (one name per line): shown grey, never a fault.
+OFF_ON_PURPOSE_FILE = Path.home() / ".config/status-dashboard/off-on-purpose"
+
+
+def off_on_purpose():
+    try:
+        return {l.strip() for l in OFF_ON_PURPOSE_FILE.read_text().splitlines()
+                if l.strip() and not l.startswith("#")}
+    except OSError:
+        return set()
 
 
 def _country_key(name):
@@ -390,7 +406,7 @@ def recent_restart_loops(containers):
     are *recent* — a bare threshold would warn forever about a container that
     crash-looped once weeks ago.
 
-    The collector runs every 10 s and Docker spaces restarts further apart
+    The collector runs every 60 s; Docker spaces restarts further apart
     than that, so the comparison is against a reading 60-120 s old, not the
     previous run: two readings are kept and rolled once a minute."""
     now = time.time()
@@ -415,8 +431,9 @@ def recent_restart_loops(containers):
     return loops
 
 
-def container_versions(names):
-    """{container: installed version} for the dashboard's click-to-reveal.
+def container_versions(data):
+    """{container: installed version} for the dashboard's click-to-reveal, from
+    `docker inspect` output already fetched by collect_docker.
 
     Images label themselves inconsistently, so in order of trust:
       1. the org.opencontainers.image.version label (linuxserver, immich,
@@ -427,12 +444,6 @@ def container_versions(names):
       4. failing all that, the date the image was built.
     """
     out = {}
-    if not names:
-        return out
-    try:
-        data = json.loads(run(["docker", "inspect"] + list(names), timeout=25) or "[]")
-    except Exception:
-        return out
     placeholder = re.compile(r"^(latest|stable|main|master|nightly|unknown|)$|^[0-9a-f]{12,}", re.I)
     for c in data:
         name = (c.get("Name") or "").lstrip("/")
@@ -487,22 +498,19 @@ def collect_docker():
             "update_available": False, "update_info": None,
         }
 
-    # Restart counts + start time in one inspect call.
+    # Restart counts, start time and versions from one inspect call.
     names = list(containers)
     if names:
-        insp = run(["docker", "inspect", "-f",
-                    "{{.Name}}\x1f{{.RestartCount}}\x1f{{.State.StartedAt}}"] + names,
-                   timeout=25)
-        for line in insp.splitlines():
-            p = line.split("\x1f")
-            if len(p) < 3:
-                continue
-            n = p[0].lstrip("/")
+        try:
+            data = json.loads(run(["docker", "inspect"] + names, timeout=25) or "[]")
+        except ValueError:
+            data = []
+        for c in data:
+            n = (c.get("Name") or "").lstrip("/")
             if n in containers:
-                containers[n]["restarts"] = int(p[1] or 0)
-                containers[n]["started_at"] = p[2]
-
-        for n, v in container_versions(names).items():
+                containers[n]["restarts"] = int(c.get("RestartCount") or 0)
+                containers[n]["started_at"] = (c.get("State") or {}).get("StartedAt", "")
+        for n, v in container_versions(data).items():
             if n in containers:
                 containers[n]["version"] = v
 
@@ -528,7 +536,7 @@ def collect_docker():
             }
 
     # Live CPU/memory. --no-stream still takes a couple of seconds; that fits
-    # inside the timer's 10 s cadence and it is the only source for per-container
+    # inside the timer's 60 s cadence and it is the only source for per-container
     # resource use without scraping cgroups by hand.
     stats = run(["docker", "stats", "--no-stream", "--format",
                  "{{.Name}}\x1f{{.CPUPerc}}\x1f{{.MemUsage}}\x1f{{.MemPerc}}"],
@@ -546,6 +554,10 @@ def collect_docker():
         c["mem"] = p[2]
 
     lst = sorted(containers.values(), key=lambda c: c["name"])
+    keep_off = off_on_purpose()
+    for c in lst:           # stopped on purpose: the page shows these grey, not red
+        if c["state"] != "running" and c["name"] in keep_off:
+            c["off_on_purpose"] = True
     running = [c for c in lst if c["state"] == "running"]
     return {
         "containers": lst,
@@ -576,16 +588,16 @@ def collect_vpn():
             "ip": None, "country": None, "city": None, "healthy": None,
             "siblings": [], "siblings_ok": True}
 
-    health = run(["docker", "inspect", "-f",
-                  "{{.State.Health.Status}}", "gluetun"], timeout=10).strip()
-    info["healthy"] = health or None
+    try:
+        g = (json.loads(run(["docker", "inspect", "gluetun"], timeout=10) or "[]") or [{}])[0]
+    except ValueError:
+        g = {}
+    info["healthy"] = ((g.get("State") or {}).get("Health") or {}).get("Status") or None
 
     # Which VPN this is: provider + protocol from gluetun's own settings; the
     # installer's label (~/.config/status-dashboard/vpn-name) wins when set,
     # which is how a "custom" server gets a real name.
-    genv = dict(l.split("=", 1) for l in run(
-        ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}",
-         "gluetun"], timeout=10).splitlines() if "=" in l)
+    genv = dict(e.split("=", 1) for e in ((g.get("Config") or {}).get("Env") or []) if "=" in e)
     prov = genv.get("VPN_SERVICE_PROVIDER", "").strip().lower()
     try:
         label = VPN_NAME_FILE.read_text().strip()
@@ -619,10 +631,15 @@ def collect_vpn():
     except (OSError, ValueError, TypeError):
         pass
 
-    gid = run(["docker", "inspect", "-f", "{{.Id}}", "gluetun"], timeout=10).strip()
+    gid = g.get("Id", "")
+    modes = {}
+    if NETNS_SIBLINGS:      # one call for the whole group; a missing container just has no line
+        for line in run(["docker", "inspect", "-f", "{{.Name}} {{.HostConfig.NetworkMode}}",
+                         *NETNS_SIBLINGS], timeout=15).splitlines():
+            n, _, m = line.partition(" ")
+            modes[n.lstrip("/")] = m.strip()
     for name in NETNS_SIBLINGS:
-        mode = run(["docker", "inspect", "-f",
-                    "{{.HostConfig.NetworkMode}}", name], timeout=10).strip()
+        mode = modes.get(name, "")
         bound = bool(gid) and mode == f"container:{gid}"
         info["siblings"].append({"name": name, "bound": bound, "mode": mode})
         if not bound:
@@ -726,7 +743,7 @@ def detect_cloudflare_blocks(hours=6, live_hosts=None):
 
 def collect_media():
     """Query every media source. Each source is one task run in parallel —
-    the sources are independent services, and the timer fires every 10 s,
+    the sources are independent services, and the timer fires every minute,
     so the wall-clock cost is the slowest source instead of the sum."""
     out = {}
 
@@ -1037,6 +1054,26 @@ def collect_daily_routine():
     }
 
 
+def sustained_heat(temps):
+    """The hottest sensor of each chip that has been >= HEAT_SHARE of its limit in
+    most recent readings. Keeps a short history so a single turbo spike never warns."""
+    hot = {}
+    for t in temps:
+        if t.get("crit") and t["value"] >= t["crit"] * HEAT_SHARE:
+            if t["chip"] not in hot or t["value"] > hot[t["chip"]]["value"]:
+                hot[t["chip"]] = t
+    try:
+        hist = json.loads(HEAT_FILE.read_text())
+    except (OSError, ValueError):
+        hist = []
+    hist = (hist + [sorted(hot)])[-HEAT_KEEP:]
+    try:
+        HEAT_FILE.write_text(json.dumps(hist))
+    except OSError:
+        pass
+    return [t for chip, t in hot.items() if sum(chip in h for h in hist) >= 4]
+
+
 # ── attention: what is broken / what needs doing ─────────────────────────────
 def build_attention(host, disks, docker, vpn, services, media, routine):
     """Fold every signal into three buckets: failed, warning, todo."""
@@ -1061,7 +1098,10 @@ def build_attention(host, disks, docker, vpn, services, media, routine):
 
     # ---- live container / service state
     if isinstance(docker, dict) and not docker.get("error"):
+        keep_off = off_on_purpose()
         for n in docker.get("not_running", []):
+            if n in keep_off:
+                continue                       # listed in ~/.config/status-dashboard/off-on-purpose
             add(failed, "docker", f"Container {n} is not running",
                 f"docker start {n}",
                 {"id": "docker_start", "args": {"name": n},
@@ -1132,12 +1172,11 @@ def build_attention(host, disks, docker, vpn, services, media, routine):
             host.get("update_command") or "sudo apt-get -y upgrade",
             {"id": "apt_upgrade", "args": {}, "label": "Install pending updates"})
 
-    # ---- temperatures
-    for t in (host.get("sensors") or {}).get("temps", []):
-        crit = t.get("crit")
-        if crit and t["value"] >= crit * 0.92:
-            add(warning, "thermal",
-                f"{t['chip']} {t['label']} at {t['value']}°C (limit {crit:.0f}°C)")
+    # ---- temperatures: only heat that lasts (most of the last ~6 minutes), one line per chip
+    for t in sustained_heat((host.get("sensors") or {}).get("temps", [])):
+        add(warning, "thermal",
+            f"{t['chip']} running hot for several minutes: {t['label']} at {t['value']}°C "
+            f"(limit {t['crit']:.0f}°C) - check the fan and airflow")
 
     # ---- media pipeline
     # Cloudflare bans first — they are the upstream cause of indexer failures,
@@ -1209,13 +1248,14 @@ def main():
     t0 = time.time()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    host = guard("host", collect_host)
-    disks = guard("disks", collect_disks)
-    docker = guard("docker", collect_docker)
-    vpn = guard("vpn", collect_vpn)
-    services = guard("services", collect_services)
-    media = guard("media", collect_media)
-    routine = guard("daily_routine", collect_daily_routine)
+    # Independent sources, so they run side by side: the wall time is the slowest
+    # one (docker stats), not the sum.
+    jobs = {"host": collect_host, "disks": collect_disks, "docker": collect_docker,
+            "vpn": collect_vpn, "services": collect_services, "media": collect_media,
+            "daily_routine": collect_daily_routine}
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        futs = {name: ex.submit(guard, name, fn) for name, fn in jobs.items()}
+    host, disks, docker, vpn, services, media, routine = (futs[n].result() for n in jobs)
 
     attention = guard("attention", build_attention,
                       host if isinstance(host, dict) else {},
