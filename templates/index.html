@@ -1349,13 +1349,17 @@ function renderDocker(d){
   $("docker-tag").textContent = `${k.running}/${k.total} running`;
   const list=(k.containers||[]);
   _dockerByName = Object.fromEntries(list.map(c=>[c.name, c]));
+  const loops = new Set(k.restart_loops||[]);
   let out = `<div class="cgrid">`;
   for(const c of list){
-    const bad = c.state!=="running" || c.health==="unhealthy";
-    const warnish = c.health==="starting" || (c.restarts>=5);
+    const off = !!c.off_on_purpose;      // a test machine, or Jellyfin during a planned break
+    const bad = (c.state!=="running" && !off) || c.health==="unhealthy";
+    // restarts is a lifetime count; only restarts in the last minute or two matter
+    const warnish = c.health==="starting" || loops.has(c.name);
     const dot = bad? "f" : warnish? "w" : (c.state==="running"? "" : "i");
     const upd = !!c.update_available;
     const detail = upd ? "update available"
+                 : off ? "off on purpose"
                  : c.state!=="running" ? c.state
                  : c.cpu!=null ? `${c.cpu.toFixed(0)}% · ${(c.mem||"").split(" / ")[0]}`
                  : c.since;
@@ -1562,7 +1566,9 @@ function scrollRestore(s){
 
 async function tick(){
   try{
-    const res = await fetch("status.json?_="+Date.now(), {cache:"no-store"});
+    // no-cache = ask the server every time, but it answers "not modified" (no body)
+    // until the collector writes a new file, about once a minute.
+    const res = await fetch("status.json", {cache:"no-cache"});
     if(!res.ok) throw new Error("HTTP "+res.status);
     const d = await res.json();
     // Same collection as last time: leave the page alone, so a click or a
@@ -1595,7 +1601,7 @@ function stampAge(){
     : `<span class="muted">updated ${s}</span>`;
 }
 // Host gauges (CPU, memory, swap, load, temperatures, power, disks) come from
-// the server every 2 s; status.json only changes every 10 s.
+// the server every 2 s; status.json only changes about once a minute.
 let _liveData = null;
 function mergeLive(d){
   if(!_liveData || !d || (d.host||{}).error) return;

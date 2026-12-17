@@ -632,7 +632,8 @@ def purge_executable_torrents(opener):
             files = qbit_get(opener, f"/api/v2/torrents/files?hash={t['hash']}")
         except Exception:
             continue
-        bad = [f["name"] for f in files if EXEC_FILE_RE.search(f.get("name", ""))]
+        bad = [f["name"] for f in files if EXEC_FILE_RE.search(f.get("name", ""))
+               or "." not in os.path.basename(f.get("name", ""))]   # no file type = virus (owner, 2026-12-16)
         if bad:
             hits.append((t, bad))
     if not hits:
@@ -660,6 +661,30 @@ def purge_executable_torrents(opener):
         log(f"  [FIX ] MALWARE torrent {t['name']!r} contained {bad[:3]} -- {how}")
         alert(f"Malware torrent caught: {t['name']} contained executable(s) "
               f"{', '.join(bad[:3])}. {how}.")
+
+
+def purge_disguised_files(root=DOWNLOADS_DIR):
+    """Owner rule 2026-12-16: a download with no file type, or one that is really a program
+    (Windows MZ / Linux ELF header) whatever its name, is a virus: delete it. Caught a fake
+    "Dexter Resurrection S02E08" that was a Windows .exe with no extension."""
+    for d, _, fs in os.walk(root):
+        for n in fs:
+            p = os.path.join(d, n)
+            try:
+                with open(p, "rb") as fh:
+                    head = fh.read(4)
+            except OSError:
+                continue
+            if n.startswith(".") and n.endswith(".parts"):
+                continue                                     # qBittorrent's own piece file
+            if "." not in n or head[:2] == b"MZ" or head == b"\x7fELF":
+                try:
+                    os.remove(p)
+                except OSError as e:
+                    log(f"  [WARN] could not delete disguised file {p}: {e}")
+                    continue
+                log(f"  [FIX ] VIRUS deleted (no file type / hidden program): {p}")
+                alert(f"Virus deleted from downloads: {n} (no file type or a hidden program).")
 
 
 def qbit_peer_health(opener):
@@ -3774,6 +3799,7 @@ if __name__ == "__main__":
         if o:
             qbit_bind_tun0(o)
             purge_executable_torrents(o)
+            purge_disguised_files()
             qbit_peer_health(o)
         flush_alerts()
         sys.exit(0)
