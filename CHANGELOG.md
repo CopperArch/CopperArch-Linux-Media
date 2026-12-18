@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.37 - 2026-12-18
+- Dashboard AI panes: fall back to another free model when OpenRouter rate-limits (#45)
+
 ## 0.10.36 - 2026-12-17
 - Dashboard: lock down the local server, faster collector, quieter alarms (#44)
 
