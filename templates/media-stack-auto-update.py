@@ -42,7 +42,7 @@ SERVICES = [
          mount="vpn-stack_prowlarr_config", backup=True, kind="arr", port=9696, api_base="/api/v1"),
     dict(name="qbittorrent", compose_dir=VPN_DIR, image="lscr.io/linuxserver/qbittorrent:latest",
          mount="vpn-stack_qbittorrent_config", backup=True, kind="http", port=8080, path="/"),
-    dict(name="jellyseerr", compose_dir=VPN_DIR, image="ghcr.io/seerr-team/seerr:v3.3.0",
+    dict(name="seerr", compose_dir=VPN_DIR, image="ghcr.io/seerr-team/seerr:v3.3.0",
          mount="vpn-stack_jellyseerr_config", backup=True, kind="seerr", port=5056, pinned=True),
     dict(name="overseerr", compose_dir=MEDIA_DIR, image="ghcr.io/seerr-team/seerr:v3.3.0",
          mount=str(MEDIA_DIR / "overseerr"), backup=True, kind="seerr", port=5055, pinned=True),

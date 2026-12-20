@@ -42,7 +42,7 @@ COMPOSE_VPN="{{HOME}}/docker/vpn-stack"
 
 # Containers sharing gluetun's network namespace (network_mode: service:gluetun).
 # Needed only for the post-restart sanity check below.
-NETNS_MEMBERS=(gluetun qbittorrent radarr sonarr prowlarr flaresolverr jellyseerr chrome)
+NETNS_MEMBERS=(gluetun qbittorrent radarr sonarr prowlarr flaresolverr seerr jellyseerr chrome)   # jellyseerr: installs not yet renamed
 
 RC=0
 log()  { echo "    $*"; }

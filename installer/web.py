@@ -408,7 +408,7 @@ def service_links(p: Profile) -> list[dict]:
              "tip": f"Add {p.media_pool}/tv as the root folder and qBittorrent as the download client."},
             {"name": "Radarr (movies)", "url": "http://127.0.0.1:7878/",
              "tip": f"Add {p.media_pool}/movies as the root folder and qBittorrent as the download client."},
-            {"name": "Jellyseerr", "url": f"http://{ip}:5056/",
+            {"name": "Seerr", "url": f"http://{ip}:5056/",
              "tip": "Requests for Jellyfin users: sign in with your Jellyfin admin."},
         ]
     return [x for x in out if x.get("show", True)]

@@ -66,7 +66,7 @@ IP=$(docker logs --tail 300 gluetun 2>&1 | grep -oP 'Public IP address is \K[0-9
 echo "$IP" | grep -qi netherlands && ok "exit country is Netherlands" \
     || bad "exit country is NOT Netherlands"
 BROKEN=""
-for c in qbittorrent prowlarr radarr sonarr flaresolverr chrome jellyseerr; do
+for c in qbittorrent prowlarr radarr sonarr flaresolverr chrome seerr; do
     MODE=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c" 2>/dev/null)
     [[ "$MODE" == "container:$GID" ]] || BROKEN="$BROKEN $c"
 done
@@ -84,7 +84,7 @@ check "Prowlarr"    http://localhost:9696                  '^(200|401)$'
 check "Radarr"      http://localhost:7878                  '^(200|401)$'
 check "Sonarr"      http://localhost:8989                  '^(200|401)$'
 check "Overseerr"   http://localhost:5055                  '^(200|30[27])$'
-check "Jellyseerr"  http://localhost:5056                  '^(200|30[27])$'
+check "Seerr"       http://localhost:5056                  '^(200|30[27])$'
 check "Plex"        http://localhost:32400/identity        '^200$'
 check "Jellyfin"    http://localhost:8096/health           '^200$'
 check "Nextcloud"   http://localhost:8090/status.php       '^200$'

@@ -23,7 +23,7 @@ def die(msg: str) -> None:
     raise SystemExit(1)
 
 
-def run(cmd, *, check=False, timeout=None, input_text=None, quiet=False):
+def run(cmd, *, check=False, timeout=None, input_text=None, quiet=False, cwd=None):
     """Run an argv list. Returns CompletedProcess (never raises on rc!=0 unless check)."""
     if isinstance(cmd, str):
         cmd = [cmd]
@@ -32,7 +32,7 @@ def run(cmd, *, check=False, timeout=None, input_text=None, quiet=False):
     try:
         p = subprocess.run(
             [str(c) for c in cmd], capture_output=True, text=True,
-            timeout=timeout, input=input_text)
+            timeout=timeout, input=input_text, cwd=cwd)
         if p.stdout and not quiet:
             for line in p.stdout.strip().splitlines()[-20:]:
                 log(f"    {line}")
