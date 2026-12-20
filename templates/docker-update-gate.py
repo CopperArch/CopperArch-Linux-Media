@@ -55,7 +55,7 @@ STACK_SERVICES = {
     ROOT / "docker/vpn-stack": ["gluetun", "flaresolverr"],
 }
 NETNS_DIR = ROOT / "docker/vpn-stack"
-NETNS_SIBLINGS = ["sonarr", "radarr", "prowlarr", "qbittorrent", "jellyseerr", "chrome", "flaresolverr"]
+NETNS_SIBLINGS = ["sonarr", "radarr", "prowlarr", "qbittorrent", "seerr", "chrome", "flaresolverr"]
 
 
 def sh(cmd, cwd=None, timeout=180):

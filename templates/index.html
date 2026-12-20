@@ -993,7 +993,7 @@ const FIX_INFO = {
   vpn_change_provider: "Saving the new provider's settings, then recreating gluetun together with every container that shares its network. If the new VPN has not connected after 2½ minutes, the previous settings are restored and the old VPN is reconnected.",
   docker_start:      "Starting the stopped container.",
   docker_restart:    "Restarting the container. If it's gluetun, this is rerouted into a full VPN-group recreate instead — restarting gluetun alone would strip networking from the containers sharing its namespace.",
-  vpn_recreate:       "Force-recreating gluetun and the 7 containers sharing its network namespace (qbittorrent, prowlarr, radarr, sonarr, flaresolverr, chrome, jellyseerr) together, so none of them lose networking.",
+  vpn_recreate:       "Force-recreating gluetun and the 7 containers sharing its network namespace (qbittorrent, prowlarr, radarr, sonarr, flaresolverr, chrome, seerr) together, so none of them lose networking.",
   vpn_rotate:         "Requesting a new VPN exit IP from the gluetun control server.",
   vpn_fastest:        "Cycling the VPN exit up to 5 times, measuring ping through the tunnel after each reconnect, and stopping as soon as one comes back under 35ms (or settling on the best of the batch if none do).",
   selfheal:           "Running the nightly self-heal pass: re-enforcing Prowlarr indexer seeder/priority settings across all 3 config layers, checking download pipeline throughput, blocklisting dead/stalled downloads, and verifying indexers aren't silently Cloudflare-blocked. This is the heaviest fix — it makes several sequential API calls and can take up to 15 minutes.",

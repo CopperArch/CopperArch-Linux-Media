@@ -87,7 +87,7 @@ SERVICE_PROBES = [
     ("Radarr", "http://localhost:7878", (200, 401)),
     ("Sonarr", "http://localhost:8989", (200, 401)),
     ("Overseerr", "http://localhost:5055", (200, 307, 302)),
-    ("Jellyseerr", "http://localhost:5056", (200, 307, 302)),
+    ("Seerr", "http://localhost:5056", (200, 307, 302)),
     ("Plex", "http://localhost:32400/identity", (200,)),
     ("Jellyfin", "http://localhost:8096/health", (200,)),
     ("Nextcloud", "http://localhost:8090/status.php", (200,)),
@@ -1090,7 +1090,7 @@ def build_attention(host, disks, docker, vpn, services, media, routine):
     # restarted by name rather than guessed at.
     SERVICE_CONTAINER = {
         "qBittorrent": "qbittorrent", "Prowlarr": "prowlarr", "Radarr": "radarr",
-        "Sonarr": "sonarr", "Overseerr": "overseerr", "Jellyseerr": "jellyseerr",
+        "Sonarr": "sonarr", "Overseerr": "overseerr", "Seerr": "seerr",
         "Plex": "plex", "Jellyfin": "jellyfin", "Nextcloud": "nextcloud",
         "Immich": "immich-server", "Portainer": "portainer",
         "Tugtainer": "tugtainer", "Caddy": "caddy",

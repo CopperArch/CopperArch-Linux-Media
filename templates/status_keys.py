@@ -16,7 +16,7 @@ NETNS_FILE = CONF_DIR / "netns-group.json"
 
 DEFAULT_NETNS = {"hub": "gluetun",
                  "siblings": ["qbittorrent", "prowlarr", "radarr", "sonarr",
-                              "flaresolverr", "chrome", "jellyseerr"]}
+                              "flaresolverr", "chrome", "seerr"]}
 
 
 def load_env(path=KEYS_FILE):

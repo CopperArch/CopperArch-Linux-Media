@@ -219,7 +219,7 @@ fi
 # ─── 1d. Config-drift check (gluetun LAN access) ────────────────────────────
 banner "Config Drift Check (gluetun)"
 # Added 2026-07-21: gluetun's outbound firewall must allow the LAN, or every
-# container sharing its netns (jellyseerr, sonarr, radarr, prowlarr, chrome,
+# container sharing its netns (seerr, sonarr, radarr, prowlarr, chrome,
 # flaresolverr) is silently cut off from Jellyfin/Plex on {{LAN_IP}} — this
 # is what left jellyseerr un-onboardable until fixed. Env var only takes
 # effect on container recreate, so check what gluetun actually booted with.
@@ -370,7 +370,7 @@ print('OK' if ok else 'FAIL', f'initialized={init} radarr={radarr} sonarr={sonar
     fi
 }
 check_seerr "Overseerr" "overseerr"
-check_seerr "jellyseerr" "jellyseerr"
+check_seerr "Seerr" "seerr"
 
 # ─── 6. Immich duplicate scan (DELETES losing assets, to Immich's trash) ─────
 banner "Immich Duplicate Scan"

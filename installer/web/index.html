@@ -231,7 +231,7 @@ const STEPS = [
     <p class="lead">Switch on what you want. You can run the setup again later to add more.</p>
     <div class="card">
       ${toggle("use_media_stack", "Media and photos", "Jellyfin, Plex, Immich (photo backup), Nextcloud, Overseerr (requests) and Caddy (secure web addresses).")}
-      ${toggle("use_vpn_stack", "Automatic downloads through a VPN", "qBittorrent, Sonarr (TV), Radarr (films), Prowlarr (search sites) and Jellyseerr — all locked inside a VPN so downloads never use your home connection directly. Needs a VPN subscription.")}
+      ${toggle("use_vpn_stack", "Automatic downloads through a VPN", "qBittorrent, Sonarr (TV), Radarr (films), Prowlarr (search sites) and Seerr — all locked inside a VPN so downloads never use your home connection directly. Needs a VPN subscription.")}
       ${toggle("use_dashboard", "Status dashboard and self-healing", "A live dashboard with one-click fixes, plus the nightly routine: health checks, restarts, updates, cleanup and backups.")}
       ${toggle("use_alerts", "Email alerts", "Get an email when something breaks and couldn't fix itself.")}
       ${toggle("use_local_glm", "Local AI assistant", `Runs an AI model on this computer for the dashboard's help panel. Downloads 5–19 GB (sized to your ${S.detected.ram_gb} GB of memory). Off by default.`)}

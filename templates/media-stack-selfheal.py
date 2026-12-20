@@ -249,17 +249,17 @@ DUAL_FALLBACK_RETRY_DAYS = 3
 WANTED_STATE = os.path.expanduser("~/.local/state/media-stack-wanted.json")
 
 # The two Seerr front-ends. Each is checked against whichever media server it
-# is actually configured against (Overseerr->Plex, jellyseerr->Jellyfin).
+# is actually configured against (Overseerr->Plex, seerr->Jellyfin).
 SEERR_INSTANCES = [
     {"name": "Overseerr", "container": "overseerr",
      "url": "http://localhost:5055"},
-    {"name": "jellyseerr", "container": "jellyseerr",
+    {"name": "seerr", "container": "seerr",
      "url": "http://localhost:5056"},
 ]
 
 # Containers that must be running.
 CONTAINERS = ["gluetun", "qbittorrent", "radarr", "sonarr", "prowlarr",
-              "flaresolverr", "jellyseerr", "chrome",
+              "flaresolverr", "seerr", "chrome",
               "overseerr", "plex", "jellyfin", "caddy", "watchstate",
               "immich-server", "immich-machine-learning", "immich-postgres",
               "immich-redis"]
@@ -284,7 +284,7 @@ COMPOSE_DIRS = {
     "sonarr":       f"{HOME}/docker/vpn-stack",
     "prowlarr":     f"{HOME}/docker/vpn-stack",
     "flaresolverr": f"{HOME}/docker/vpn-stack",
-    "jellyseerr":   f"{HOME}/docker/vpn-stack",
+    "seerr":   f"{HOME}/docker/vpn-stack",
     "overseerr":    f"{HOME}/docker/media-stack",
     "plex":         f"{HOME}/docker/media-stack",
     "jellyfin":     f"{HOME}/docker/media-stack",
@@ -301,7 +301,7 @@ COMPOSE_DIRS = {
 # using `network_mode: service:gluetun` must be recreated with it or they come
 # back with no connectivity. Never recreate gluetun alone.
 NETNS_DEPENDENTS = ["qbittorrent", "radarr", "sonarr", "prowlarr",
-                    "flaresolverr", "jellyseerr", "chrome"]
+                    "flaresolverr", "seerr", "chrome"]
 
 DEAD_AGE_H = 48      # only treat a torrent as dead once it's this old
 # 2026-08-08: 48h is far too patient for the common case. Sonarr/Radarr grab

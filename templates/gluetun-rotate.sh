@@ -2,7 +2,7 @@
 # Rotate the gluetun VPN exit IP by cycling the tunnel via gluetun's control
 # server. This deliberately does NOT restart the gluetun container: seven
 # containers share its network namespace (qbittorrent, sonarr, radarr,
-# prowlarr, jellyseerr, flaresolverr, chrome) and a container restart orphans
+# prowlarr, seerr, flaresolverr, chrome) and a container restart orphans
 # their netns, forcing a --force-recreate of all of them.
 #
 # Runs hourly from cron.

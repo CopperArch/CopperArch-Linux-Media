@@ -308,6 +308,43 @@ def _exact_sudo_rules(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def migrate_seerr_name(ctx: Ctx) -> str | None:
+    """Seerr's container used to be called jellyseerr (Seerr replaced Jellyseerr and Overseerr).
+    Renames an existing install in place: the service in the user's own vpn-stack compose file,
+    the VPN sibling list the dashboard uses, and the container itself. The data volume keeps its
+    old name (jellyseerr_config), so every setting and request stays. Safe to run any number of
+    times; does nothing on a new install."""
+    if not ctx.profile.use_vpn_stack or ctx.dry_run:
+        return None
+    vpn = Path.home() / "docker/vpn-stack"
+    comp = vpn / "docker-compose.yml"
+    did = []
+    if comp.exists():
+        s = comp.read_text()
+        if re.search(r"(?m)^  jellyseerr:[ \t]*$", s):
+            shutil.copy2(comp, comp.with_name("docker-compose.yml.before-seerr-rename"))
+            s = re.sub(r"(?m)^  jellyseerr:[ \t]*$", "  seerr:   # was named jellyseerr", s)
+            s = re.sub(r"(?m)^([ \t]+container_name:[ \t]*)jellyseerr[ \t]*$", r"\1seerr", s)
+            comp.write_text(s)
+            did.append("compose service")
+    ng = Path.home() / ".config/status-dashboard/netns-group.json"
+    if ng.exists() and '"jellyseerr"' in ng.read_text():
+        ng.write_text(ng.read_text().replace('"jellyseerr"', '"seerr"'))
+        did.append("VPN sibling list")
+    if run(["docker", "inspect", "jellyseerr"], quiet=True).returncode == 0 \
+            and comp.exists() and re.search(r"(?m)^  seerr:", comp.read_text()):
+        run(["docker", "rm", "-f", "jellyseerr"], timeout=120)     # the volume (and so the data) stays
+        gl = run(["docker", "inspect", "-f", "{{.State.Running}}", "gluetun"], quiet=True)
+        if gl.returncode == 0 and gl.stdout.strip() == "true":
+            up = run(["docker", "compose", "up", "-d", "--no-deps", "seerr"], cwd=vpn, timeout=1800)
+            did.append("container" + ("" if up.returncode == 0 else f" (start failed rc={up.returncode})"))
+        else:
+            did.append("container (starts with the VPN stack)")
+    if did:
+        log("  Seerr: renamed from jellyseerr (" + ", ".join(did) + ")")
+    return ", ".join(did) or None
+
+
 def install_scripts(ctx: Ctx) -> tuple[bool, str]:
     def do(ctx):
         # State dir was ~/.hermes before 0.10.2 — carry an existing one over
@@ -345,7 +382,7 @@ def install_scripts(ctx: Ctx) -> tuple[bool, str]:
         if not netns.exists():
             netns.write_text('{\n  "hub": "gluetun",\n  "siblings": ["qbittorrent",'
                              '"prowlarr", "radarr", "sonarr", "flaresolverr", '
-                             '"chrome", "jellyseerr"]\n}\n')
+                             '"chrome", "seerr"]\n}\n')
             netns.chmod(0o600)
         # Keep the answers for the dashboard's Update button and for
         # re-running setup (chmod 600 in a 700 folder; the passwords in it
@@ -381,9 +418,11 @@ def install_scripts(ctx: Ctx) -> tuple[bool, str]:
             # name of the active VPN, shown on the dashboard's VPN card
             if not keep(conf / "vpn-name"):
                 (conf / "vpn-name").write_text(ctx.profile.vpn_label + "\n")
+        renamed = migrate_seerr_name(ctx)   # the updated scripts call it seerr
         if ctx.update_only:
             return True, (f"{n} scripts + dashboard page updated (system settings "
-                          "unchanged — run setup again to apply those)")
+                          "unchanged — run setup again to apply those)"
+                          + ("; Seerr container renamed from jellyseerr" if renamed else ""))
         # docker-log-clean (root-owned helper) + routine sudo rules
         etc = ctx.tpl / "etc"
         if (etc / "docker-log-clean.sh").exists():
@@ -530,6 +569,7 @@ def start_stacks(ctx: Ctx, accept) -> tuple[bool, str]:
         results.append(f"media-stack rc={p.returncode}")
     if ctx.profile.use_vpn_stack:
         vpn = base / "vpn-stack"
+        migrate_seerr_name(ctx)   # an old jellyseerr container would block seerr's port
         run(["docker", "compose", "build", "chrome"], cwd=vpn, timeout=3600)
         p = run(["docker", "compose", "up", "-d"], cwd=vpn, timeout=3600)
         results.append(f"vpn-stack rc={p.returncode}")
