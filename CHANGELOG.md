@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.39 - 2026-12-20
+- Rename the Seerr container from jellyseerr to seerr (#47)
+
 ## 0.10.38 - 2026-12-20
 - Self-heal: wake indexers after each hourly VPN rotation (#46)
 
