@@ -305,7 +305,9 @@ the stack as `.env.bak-<date>`.
    dead-torrent recovery, plus a peer check that rebinds qBittorrent's port
    and restarts its DHT when a VPN reconnect leaves it with 0 DHT nodes and
    every torrent stuck (one alert email per outage, one on recovery) —
-   also run after each hourly rotation — and English-only audio: any release
+   also run after each hourly rotation, as is a re-test of any Prowlarr
+   indexer the rotation put into failure backoff (so it isn't skipped for a
+   day) — and English-only audio: any release
    with a non-English audio track is rejected in every Sonarr/Radarr
    profile (Radarr profiles use language "Any" so explicit English dubs —
    DUBBED/ENG, never DUAL/MULTI — of foreign films are allowed), with an

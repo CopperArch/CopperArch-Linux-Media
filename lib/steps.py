@@ -487,6 +487,13 @@ def install_cron(ctx: Ctx) -> tuple[bool, str]:
             entries.append("0 * * * * " + str(Path.home() / ".local/bin/empty-wastebins.sh"))
         if ctx.profile.use_vpn_stack and ctx.profile.vpn_rotate_hourly:
             entries.append("17 * * * * " + str(Path.home() / ".local/bin/gluetun-rotate.sh"))
+            if ctx.profile.use_media_stack:
+                # 5 min after each rotation: wake any indexer the rotation put
+                # into Prowlarr's day-long failure backoff (cheap when none are)
+                logs = Path.home() / ".dbmedia/logs"
+                entries.append(f"22 * * * * mkdir -p {logs} && "
+                               + str(Path.home() / ".local/bin/media-stack-selfheal.py")
+                               + f" --indexers >> {logs}/indexer-heal.log 2>&1")
         if ctx.profile.use_vpn_stack:
             # Watchdog: reconnects (via another country) within 5 minutes
             # if the tunnel drops; does nothing while it is up.
