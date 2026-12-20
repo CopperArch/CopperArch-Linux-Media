@@ -3756,6 +3756,31 @@ if __name__ == "__main__":
             print(f"    [FAIL] container check crashed: {e}", flush=True)
         flush_alerts()
         sys.exit(0)
+    # --indexers: run ~5 min after the hourly VPN rotation (cron 22 * * * *,
+    # rotate fires at :17). A rotation blip can fail a Prowlarr query and put
+    # an indexer into ~24h failure backoff, and the nightly self-heal only
+    # runs at 3am — an indexer hit at 7am stays dead all day. Only act when
+    # the tunnel is back up and at least one indexer is in backoff, so a
+    # clean hour costs one cheap status query, never a testall.
+    if "--indexers" in sys.argv[1:]:
+        try:
+            disabled = [s for s in json.load(request(
+                "GET", f"{PROWLARR['url']}/api/v1/indexerstatus",
+                {"X-Api-Key": PROWLARR["key"]})) if s.get("disabledTill")]
+        except Exception as e:
+            log(f"  [WARN] can't read Prowlarr indexer status ({e})")
+            disabled = []
+        if not disabled:
+            log("Indexer availability: no indexers in failure backoff, "
+                "nothing to heal")
+        elif vpn_tunnel_health():
+            verify_indexers()
+        else:
+            log("  [SKIP] tunnel still down after the rotation - the VPN "
+                "watchdog owns recovery; indexers stay in backoff until it "
+                "is up")
+        flush_alerts()
+        sys.exit(0)
     if "--cam-search" in sys.argv[1:]:
         cam_upgrade_search(force=True)
         flush_alerts()
