@@ -9,6 +9,9 @@ patch number from `.github/workflows/bump-version.yml`, which also adds the
 change to this file. A pull request that edits `VERSION` itself (for a bigger
 jump) is left as it is.
 
+## 0.10.40 - 2026-12-25
+- Dashboard: GPU load and CPU, GPU and RAM details; named sensors; every temperature in view
+
 ## 0.10.39 - 2026-12-20
 - Rename the Seerr container from jellyseerr to seerr (#47)
 
