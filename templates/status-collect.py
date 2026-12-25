@@ -14,6 +14,7 @@ from __future__ import annotations
 import calendar
 import json
 import os
+import functools
 import re
 import shutil
 import socket
@@ -202,6 +203,124 @@ def cpu_sample():
     return cpu_usage(a, cpu_read())
 
 
+# Xe cores, vector engines and memory: Linux doesn't tell without root, so Intel's published figures.
+ARC_SPECS = {"Arc A310": (6, 96, "4 GB GDDR6"), "Arc A380": (8, 128, "6 GB GDDR6"), "Arc A580": (24, 384, "8 GB GDDR6"),
+             "Arc A750": (28, 448, "8 GB GDDR6"), "Arc A770": (32, 512, "GDDR6"), "Arc B570": (18, 144, "10 GB GDDR6"),
+             "Arc B580": (20, 160, "12 GB GDDR6")}
+
+
+def _num(path):
+    try:
+        return int(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+@functools.lru_cache(maxsize=1)
+def _gpu_dir():
+    """The graphics card whose load can be read; a separate card before one built into the CPU."""
+    cards = [c for c in Path("/sys/class/drm").glob("card[0-9]*") if "-" not in c.name
+             and ((c / "gt/gt0/rc6_residency_ms").exists() or (c / "device/gpu_busy_percent").exists())]
+    return max(cards, key=lambda c: (c / "device").resolve().name != "0000:00:02.0", default=None)
+
+
+_gpu_last = None
+
+
+def collect_gpu():
+    """How busy the graphics card is (the time it wasn't asleep since the last reading) and its clock."""
+    global _gpu_last
+    d = _gpu_dir()
+    if d is None:
+        return None
+    pct = _num(d / "device/gpu_busy_percent")
+    if pct is None:
+        f = d / "gt/gt0/rc6_residency_ms"
+        now = (time.monotonic(), _num(f))
+        if _gpu_last is None or now[0] - _gpu_last[0] > 30:
+            _gpu_last = now
+            time.sleep(0.4)
+            now = (time.monotonic(), _num(f))
+        ms = (now[0] - _gpu_last[0]) * 1000
+        if None not in (now[1], _gpu_last[1]) and ms > 0:
+            pct = round(min(100.0, max(0.0, 100 - 100 * (now[1] - _gpu_last[1]) / ms)), 1)
+        _gpu_last = now
+    return {"percent": pct, "mhz": _num(d / "gt_act_freq_mhz")}
+
+
+@functools.lru_cache(maxsize=1)
+def collect_specs():
+    """What the CPU, graphics card and memory are; it doesn't change while running."""
+    lc = dict(l.split(":", 1) for l in run(["lscpu"], timeout=5).splitlines() if ":" in l)
+    val = lambda k: (lc.get(k) or "").strip()
+    cpu = {"threads": os.cpu_count() or 1}
+    try:
+        cpu["cores"] = int(val("Core(s) per socket")) * int(val("Socket(s)"))
+        cpu["max_mhz"] = round(float(val("CPU max MHz")))
+    except ValueError:
+        pass
+    m = re.match(r"([\d.]+ [MG])iB", val("L3 cache"))
+    if m:
+        cpu["l3"] = m[1] + "B"
+    gpu, name = {"name": _gpu_name()}, _gpu_name()
+    if name in ARC_SPECS:
+        gpu["cores"], gpu["engines"], gpu["memory"] = ARC_SPECS[name]
+    if _gpu_dir():
+        gpu["max_mhz"] = _num(_gpu_dir() / "gt_max_freq_mhz")
+    slots = {}
+    for i, k, v in re.findall(r"MEMORY_DEVICE_(\d+)_(\w+)=(.*)", run(["udevadm", "info", "/sys/devices/virtual/dmi/id"], timeout=5)):
+        slots.setdefault(i, {})[k] = v.strip()
+    sticks = [s for s in slots.values() if s.get("SIZE", "").isdigit() and int(s["SIZE"])]
+    ram = {}
+    if sticks:
+        sizes = [int(s["SIZE"]) >> 30 for s in sticks]
+        s = sticks[0]
+        ram = {"sticks": len(sticks), "gb": sum(sizes), "each": sizes[0] if len(set(sizes)) == 1 else None,
+               "type": s.get("TYPE", ""), "mts": s.get("CONFIGURED_SPEED_MTS") or s.get("SPEED_MTS"),
+               "form": s.get("FORM_FACTOR", ""), "maker": re.sub(r" Technology.*", "", s.get("MANUFACTURER", "")), "slots": len(slots)}
+    return {"cpu": cpu, "gpu": gpu, "ram": ram}
+
+
+@functools.lru_cache(maxsize=1)
+def _gpu_name():
+    """The graphics card's short name, e.g. "Arc A380"."""
+    m = re.search(r"(?:VGA|3D|Display)[^\n]*\[([^\]\n]+)\]", run(["lspci"], timeout=5) or "")
+    return m.group(1) if m else ""
+
+
+def _core_threads():
+    """{core number: "0, 8"}: which of the system's CPUs share each real core (one temperature per core)."""
+    out = {}
+    for d in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/topology"):
+        try:
+            core = int((d / "core_id").read_text())
+            out.setdefault(core, set()).add(int(d.parent.name[3:]))
+        except (OSError, ValueError):
+            pass
+    return {c: ", ".join(map(str, sorted(v))) for c, v in out.items()}
+
+
+def name_sensors(temps, fans):
+    """Plain names (2026-12-25: the graphics card was listed as just "temp1")."""
+    gpu, threads = None, _core_threads()
+    for x in temps + fans:
+        if x["chip"] in ("i915", "xe", "amdgpu", "nouveau", "radeon"):
+            gpu = _gpu_name() if gpu is None else gpu
+            what = "GPU fan" if "rpm" in x else "GPU"
+            n = re.sub(r"^(temp|fan)1?$", "", x["label"])
+            x["label"] = what + (f" {gpu}" if gpu else "") + (f" {n}" if n else "")
+        elif x["chip"] == "acpitz":
+            x["label"] = "Motherboard"
+        elif x["chip"] == "coretemp":
+            m = re.match(r"Core (\d+)$", x["label"])
+            if m and "," in threads.get(int(m[1]), ""):
+                x["label"] += f" (threads {threads[int(m[1])]})"
+            elif x["label"].startswith("Package"):
+                x["label"] = "CPU package"
+        elif x["chip"] == "nvme":
+            x["label"] = "NVMe disk" if x["label"] == "Composite" else "NVMe " + x["label"].lower()
+
+
 def collect_sensors():
     """Temperatures / fans / power from lm-sensors JSON."""
     raw = run(["sensors", "-j"], timeout=10)
@@ -235,11 +354,12 @@ def collect_sensors():
                 if key.startswith("temp"):
                     temps.append({"chip": chip.split("-")[0], "label": label,
                                   "value": round(v, 1), "crit": crit})
-                elif key.startswith("fan") and v > 0:
+                elif key.startswith("fan") and (v > 0 or chip.startswith(("i915", "xe", "amdgpu"))):   # a cool GPU stops its fan
                     fans.append({"chip": chip.split("-")[0], "label": label,
                                  "rpm": int(v)})
+    name_sensors(temps, fans)
     # Keep the interesting ones first: package/edge temps before per-core.
-    temps.sort(key=lambda t: (0 if re.search(r"pkg|package|edge|composite", t["label"], re.I)
+    temps.sort(key=lambda t: (0 if re.search(r"pkg|package|edge|composite|gpu", t["label"], re.I)
                               else 1, t["label"]))
     return {"temps": temps, "fans": fans}
 
@@ -357,6 +477,8 @@ def collect_host():
         "load": {"1": load[0], "5": load[1], "15": load[2], "ncpu": ncpu},
         "cpu": {"model": model, "cores": ncpu, **cpu_sample()},
         "memory": collect_memory(),
+        "gpu": collect_gpu(),
+        "specs": collect_specs(),
         "sensors": collect_sensors(),
         "power": collect_power(),
         "reboot_required": reboot_required,

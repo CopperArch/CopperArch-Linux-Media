@@ -176,6 +176,7 @@ def live_status():
                          "ncpu": os.cpu_count() or 1},
                 "cpu": c.cpu_usage(prev, cur),
                 "memory": c.collect_memory(),
+                "gpu": c.collect_gpu(),
                 "sensors": c.collect_sensors(),
                 "power": c.collect_power(),
             },

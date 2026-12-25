@@ -88,7 +88,7 @@
     grid-template-columns:repeat(2,1fr);
     /* Five rows of areas need five row sizes — with four, the last row gets
        no track and Services/Daily Routine collapse to nothing. */
-    grid-template-rows:minmax(110px,1fr) minmax(110px,.9fr) minmax(110px,1.1fr)
+    grid-template-rows:minmax(110px,.75fr) minmax(352px,1.55fr) minmax(110px,.8fr)
                        minmax(110px,1.1fr) minmax(110px,1.1fr);
     grid-template-areas:
       "attention attention"
@@ -100,7 +100,7 @@
   }
   .grid.vnarrow{
     grid-template-columns:1fr;
-    grid-template-rows:repeat(8,minmax(140px,auto));
+    grid-template-rows:minmax(140px,auto) repeat(2,minmax(352px,auto)) repeat(5,minmax(140px,auto));
     grid-template-areas:"attention" "host" "thermal" "docker" "disks" "media" "services" "routine";
     overflow-y:auto;
   }
@@ -153,12 +153,13 @@
   /* ── grid of panels ───────────────────────────────────────────────── */
   .grid{
     flex:1 1 auto;min-height:0;display:grid;gap:13px;padding-bottom:14px;
-    grid-template-columns:repeat(4,1fr);
-    grid-template-rows:minmax(0,.92fr) minmax(0,.82fr) minmax(0,1.26fr);
+    /* twelfths: "needs attention", thermals with every sensor in view, room for the CPU/GPU/RAM details (2026-12-25) */
+    grid-template-columns:repeat(12,minmax(0,1fr));
+    grid-template-rows:minmax(342px,1.06fr) minmax(0,.74fr) minmax(0,1.2fr);
     grid-template-areas:
-      "attention attention host    thermal"
-      "attention attention docker  docker"
-      "disks     media     services routine";
+      "attention attention attention attention host host host host host thermal thermal thermal"
+      "attention attention attention attention docker docker docker docker docker docker docker docker"
+      "disks disks disks media media media services services services routine routine routine";
   }
   .p-attention{grid-area:attention} .p-host{grid-area:host}
   .p-thermal{grid-area:thermal} .p-docker{grid-area:docker}
@@ -320,6 +321,12 @@
   .core > i{position:absolute;bottom:0;left:0;right:0;background:var(--accent);opacity:.75;transition:height .5s}
   .core > span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
     font-size:9px;color:#dfe9f7}
+  .spec{color:var(--dim);font-size:11px;line-height:1.35;margin:-1px 0 5px}
+  .spec b{color:var(--ink);font-weight:600}
+  .gauge .k{min-width:34px}
+  .gauge .v{min-width:92px}
+  #thermal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));column-gap:18px;align-content:start}
+  #thermal .row{padding:0;line-height:20px}   /* every sensor fits the slim box without scrolling */
   .big{font-size:26px;font-weight:600;color:#eaf2ff;line-height:1.1}
   .stat{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px}
   .stat > div{min-width:62px}
@@ -543,7 +550,7 @@
     </section>
 
     <section class="panel p-host">
-      <h2>CPU &amp; memory</h2>
+      <h2>CPU, GPU &amp; memory</h2>
       <div class="body" id="host"></div>
     </section>
 
@@ -1292,22 +1299,31 @@ $("sched-save").onclick = async () => {
 function renderHost(d){
   const h=d.host||{}, c=h.cpu||{}, m=h.memory||{}, l=h.load||{};
   if(h.error){ $("host").innerHTML=`<div class="empty">${esc(h.error)}</div>`; return; }
-  const cores=(c.cores||[]);
+  const cores=Array.isArray(c.cores)?c.cores:[];
+  const g=h.gpu||{}, sp0=h.specs||{}, sc=sp0.cpu||{}, sg=sp0.gpu||{}, sr=sp0.ram||{};
+  const ghz=v=>v?`${(v/1000).toFixed(2).replace(/0$/,"")} GHz`:"";
+  const spec=(name,parts)=>`<div class="spec"><b>${esc(name)}</b>${parts.filter(Boolean).map(x=>" · "+esc(x)).join("")}</div>`;
   // Power comes from power-sampler.service (5 s average; 1-min average too).
   const pw=(h.power||{}).now, pa=(h.power||{}).avg_1m||{};
   const pwSum=o=>(o.package||0)+(o.gpu||0)+(o.dram||0);
   const pwTotal=pw?pwSum(pw):0;
   let out = `<div class="stat">
       <div><div class="lbl">CPU</div><div class="big">${(c.total??0).toFixed(0)}<span class="tiny muted">%</span></div></div>
+      ${g.percent!=null ? `<div title="Share of the time the graphics card was awake and working"><div class="lbl">GPU</div><div class="big">${g.percent.toFixed(0)}<span class="tiny muted">%</span></div></div>` : ""}
       <div><div class="lbl">Memory</div><div class="big">${(m.percent??0).toFixed(0)}<span class="tiny muted">%</span></div></div>
       <div><div class="lbl">Load</div><div class="big">${(l["1"]??0).toFixed(2)}</div></div>
       ${pw ? `<div title="CPU package + GPU (+ RAM where measured). Excludes disks, fans and PSU losses, so the wall reading is higher."><div class="lbl">Power</div><div class="big">${pwTotal.toFixed(0)}<span class="tiny muted">W</span></div></div>` : ""}
     </div>
-    <div class="row tiny"><span class="k">${esc((c.model||"").replace(/\(R\)|\(TM\)|CPU/g,"").trim())}</span></div>
-    <div class="row"><span class="k">RAM</span>${bar(m.percent||0)}<span class="v tiny">${human(m.used)} / ${human(m.total)}</span></div>`;
+    <div class="row gauge"><span class="k">CPU</span>${bar(c.total||0)}<span class="v tiny">${(c.total??0).toFixed(0)}%</span></div>
+    ${spec((c.model||"").replace(/\(R\)|\(TM\)|CPU/g,"").replace(/\s+/g," ").trim(),
+      [sc.cores&&`${sc.cores} cores / ${sc.threads} threads`, sc.max_mhz&&`up to ${ghz(sc.max_mhz)}`, sc.l3&&`${sc.l3} cache`])}
+    ${sg.name ? `<div class="row gauge"><span class="k">GPU</span>${g.percent!=null?`${bar(g.percent)}<span class="v tiny">${g.percent.toFixed(0)}%${g.mhz?` · ${g.mhz} MHz`:""}</span>`:""}</div>
+    ${spec((/^Arc/.test(sg.name)?"Intel ":"")+sg.name, [sg.cores&&`${sg.cores} Xe cores / ${sg.engines} vector engines`, sg.max_mhz&&`up to ${ghz(sg.max_mhz)}`, sg.memory])}` : ""}
+    <div class="row gauge"><span class="k">RAM</span>${bar(m.percent||0)}<span class="v tiny">${human(m.used)} / ${human(m.total)}</span></div>
+    ${sr.gb ? spec(`${sr.gb} GB ${sr.type}${sr.mts?"-"+sr.mts:""}`, [sr.each?`${sr.sticks} × ${sr.each} GB`:`${sr.sticks} sticks`, sr.maker, sr.form, `${sr.sticks} of ${sr.slots} slots used`]) : ""}`;
   if(m.swap_total){
     const sp = 100*m.swap_used/m.swap_total;
-    out += `<div class="row"><span class="k">Swap</span>${bar(sp,40,75)}<span class="v tiny">${human(m.swap_used)} / ${human(m.swap_total)}</span></div>`;
+    out += `<div class="row gauge"><span class="k">Swap</span>${bar(sp,40,75)}<span class="v tiny">${human(m.swap_used)} / ${human(m.swap_total)}</span></div>`;
   }
   if(pw){
     const W=v=>`${Math.round(v)} W`;
@@ -1607,7 +1623,7 @@ function mergeLive(d){
   if(!_liveData || !d || (d.host||{}).error) return;
   const lh = _liveData.host||{}, h = d.host = d.host||{};
   h.cpu = Object.assign({}, h.cpu, lh.cpu);     // keeps the model name
-  for(const k of ["memory","load","sensors","power","uptime_seconds"])
+  for(const k of ["memory","load","gpu","sensors","power","uptime_seconds"])
     if(lh[k] !== undefined) h[k] = lh[k];
   if(_liveData.disks && _liveData.disks.filesystems) d.disks = _liveData.disks;
 }
